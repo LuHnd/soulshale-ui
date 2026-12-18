@@ -1,0 +1,9 @@
+id = "soulshale-hud"
+name = "HUD"
+version = "0.1.0"
+api = "1.0"
+library = "soulshale_hud"
+threading = "concurrent"
+sleep-safe = true
+uses = ["network"]
+description = "Text in the top-left corner of the screen for other plugins, and one resource pack for all of them."

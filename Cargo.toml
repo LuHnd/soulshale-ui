@@ -1,0 +1,28 @@
+[workspace]
+
+[package]
+name = "soulshale-hud"
+description = "Text in a corner of the screen and a shared resource pack for Soulshale plugins."
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# SDK of the server version the plugin is built for; it runs on that and every later 1.x API.
+soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.33+mc26.4" }
+serde_json = "1"
+# The resource pack: a zip, its hash, and the widths of the glyphs other plugins add.
+crc32fast = "1"
+sha1_smol = "1"
+png = "0.17"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+# The server refuses plugins built with panic = "abort".
+panic = "unwind"

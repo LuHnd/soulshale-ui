@@ -1,0 +1,18 @@
+# soulshale-hud. Changes apply on restart.
+
+# TCP port that hands players the server's resource pack: this plugin's files and those of other
+# plugins. Must be open to players; the pack's address is the one they connect to. 0: no pack,
+# so no HUD.
+port = 0
+# Text the client shows when it offers the pack. Empty: the client's own.
+prompt = ""
+# Most lines of HUD text. Minecraft draws boss bars, which carry them, only in the top third of
+# the screen: about 5 lines at a large GUI scale.
+rows = 5
+# Widest line in GUI pixels; longer text wraps.
+width = 250
+# Where the first line starts: GUI pixels from the left and top edges of the screen.
+x = 4
+y = 4
+# Distance between lines in GUI pixels. Text is 8 high.
+line = 10
