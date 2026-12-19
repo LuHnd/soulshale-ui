@@ -1,11 +1,31 @@
-# soulshale-hud. Changes apply on restart.
+# soulshale-ui. Changes apply on restart.
+
+# --- Resource pack -----------------------------------------------------------
 
 # TCP port that hands players the server's resource pack: this plugin's files and those of other
 # plugins. Must be open to players; the pack's address is the one they connect to. 0: no pack,
-# so no HUD.
+# so no HUD overlay (the services still exist and return NO_PACK for pack changes).
 port = 0
 # Text the client shows when it offers the pack. Empty: the client's own.
 prompt = ""
+# Address the pack's HTTP server listens on.
+bind = "0.0.0.0"
+# Base URL for the pack link when the server is behind a proxy or TLS, e.g.
+# "https://play.example.com/pack". Empty: http://<host the player connected to>:<port>/pack-<sha8>.zip.
+public-url = ""
+# HTTP worker threads (1..16).
+threads = 4
+# Require the pack (1) or not (0).
+required = 0
+# Largest pack in MiB (1..512).
+max-pack-mb = 64
+# Debounce before rebuilding the pack after the last change, ms (0..10000).
+rebuild-delay-ms = 1000
+# How many pack versions to keep for downloads in progress, including the current one (1..8).
+keep-versions = 2
+
+# --- HUD ---------------------------------------------------------------------
+
 # Most lines of HUD text. Minecraft draws boss bars, which carry them, only in the top third of
 # the screen: about 5 lines at a large GUI scale.
 rows = 5
@@ -16,3 +36,5 @@ x = 4
 y = 4
 # Distance between lines in GUI pixels. Text is 8 high.
 line = 10
+# Most rows one plugin may take; 0: no per-plugin quota.
+per-owner-rows = 0

@@ -168,12 +168,20 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 
 [[package]]
 name = "soulshale-abi"
-version = "0.1.0-beta.33"
-source = "git+https://github.com/hthoene/soulshale?tag=v0.1.0-beta.33%2Bmc26.4#f0914e99e1509e4eb594141b0d664f8052a58183"
+version = "0.1.0-beta.34"
+source = "git+https://github.com/hthoene/soulshale?tag=v0.1.0-beta.34%2Bmc26.4#1f4a9efc40c153bf6ff74182fded982e12a1d900"
 
 [[package]]
-name = "soulshale-hud"
-version = "0.1.0"
+name = "soulshale-plugin"
+version = "1.0.1"
+source = "git+https://github.com/hthoene/soulshale?tag=v0.1.0-beta.34%2Bmc26.4#1f4a9efc40c153bf6ff74182fded982e12a1d900"
+dependencies = [
+ "soulshale-abi",
+]
+
+[[package]]
+name = "soulshale-ui"
+version = "0.4.0"
 dependencies = [
  "crc32fast",
  "png",
@@ -183,11 +191,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "soulshale-plugin"
-version = "1.0.1"
-source = "git+https://github.com/hthoene/soulshale?tag=v0.1.0-beta.33%2Bmc26.4#f0914e99e1509e4eb594141b0d664f8052a58183"
+name = "soulshale-ui-gallery"
+version = "0.2.0"
 dependencies = [
- "soulshale-abi",
+ "serde_json",
+ "soulshale-plugin",
+ "soulshale-ui-sdk",
+]
+
+[[package]]
+name = "soulshale-ui-sdk"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "serde_json",
+ "soulshale-plugin",
 ]
 
 [[package]]

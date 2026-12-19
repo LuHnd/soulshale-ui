@@ -25,7 +25,7 @@ layout(location = 1) out float cylindricalVertexDistance;
 layout(location = 2) out vec4 vertexColor;
 layout(location = 3) out vec2 texCoord0;
 
-// soulshale-hud. Boss bar names whose color channels all end in binary 011 are HUD lines: they
+// soulshale-ui. Boss bar names whose color channels all end in binary 011 are HUD lines: they
 // move from their boss bar row (top center) to the top-left corner, one under another. Their
 // text adds up to zero width, so it starts at the screen's center whatever it says.
 const float BAR_TOP = 3.0;

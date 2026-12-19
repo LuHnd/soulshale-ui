@@ -1,0 +1,16 @@
+[package]
+name = "soulshale-ui-sdk"
+description = "Typed builders and wrappers for the Soulshale UI core services: pack, HUD, icons, FX, menus/dialogs, map canvases."
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+# The server SDK the core services ABI is defined against (the same tag as soulshale-ui).
+soulshale-plugin = { git = "https://github.com/hthoene/soulshale", tag = "v0.1.0-beta.34+mc26.4" }
+serde_json = "1"
+png = "0.17"

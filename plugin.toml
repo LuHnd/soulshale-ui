@@ -1,9 +1,9 @@
-id = "soulshale-hud"
-name = "HUD"
-version = "0.1.0"
+id = "soulshale-ui"
+name = "UI"
+version = "0.4.0"
 api = "1.0"
-library = "soulshale_hud"
+library = "soulshale_ui"
 threading = "concurrent"
 sleep-safe = true
 uses = ["network"]
-description = "Text in the top-left corner of the screen for other plugins, and one resource pack for all of them."
+description = "Server UI core for Soulshale plugins: resource pack bus, HUD, icons, FX, menus/dialogs, map canvases."

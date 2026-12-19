@@ -5,16 +5,23 @@
 //! top-left corner. It can't know how wide a line is, so each line ends with negative space as
 //! wide as its text: Minecraft centers a line of width 0 on the screen's middle, where the shader
 //! expects it.
+//!
+//! Plain rows (for the action bar and chat fallback without the pack) carry the real colors and
+//! no negative space.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+/// The files of the pack: path -> bytes.
+pub type FileMap = BTreeMap<String, Arc<[u8]>>;
+
 /// The font of the negative space: `U+E000 + i` moves back `2^i` pixels.
-pub const SPACE_FONT: &str = "soulshale-hud:space";
+pub const SPACE_FONT: &str = "soulshale-ui:space";
 const SPACES: u32 = 11;
 
-/// `assets/soulshale-hud/font/space.json`.
+/// `assets/soulshale-ui/font/space.json`.
 pub fn space_font() -> String {
     let advances: serde_json::Map<String, Value> = (0..SPACES)
         .map(|i| (char_at(i).to_string(), json!(-(1 << i))))
@@ -132,10 +139,19 @@ fn push(text: &str, style: &Style, chars: &mut Vec<(char, usize)>, styles: &mut 
     chars.extend(text.chars().filter(|c| !c.is_control()).map(|c| (c, i)));
 }
 
+/// One rendered row: its JSON text component and its width in GUI pixels.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rendered {
+    pub json: String,
+    pub width: u32,
+}
+
 /// Glyph advances: Minecraft's default font, and the fonts other plugins add to the pack.
 pub struct Glyphs {
     default: HashMap<char, f32>,
     fonts: HashMap<String, HashMap<char, f32>>,
+    /// The pack generation the cached fonts were read at.
+    generation: Option<u64>,
 }
 
 impl Glyphs {
@@ -151,15 +167,19 @@ impl Glyphs {
         Glyphs {
             default,
             fonts: HashMap::new(),
+            generation: None,
         }
     }
 
-    /// Forgets the measured fonts, after the pack's files changed.
-    pub fn forget(&mut self) {
-        self.fonts.clear();
+    /// Drops cached fonts when the pack files changed since they were read.
+    pub fn sync(&mut self, generation: u64) {
+        if self.generation != Some(generation) {
+            self.fonts.clear();
+            self.generation = Some(generation);
+        }
     }
 
-    fn advance(&mut self, files: &BTreeMap<String, Vec<u8>>, font: Option<&str>, c: char) -> f32 {
+    fn advance(&mut self, files: &FileMap, font: Option<&str>, c: char) -> f32 {
         let custom = match font {
             None | Some("minecraft:default" | "default") => None,
             Some(id) => self
@@ -175,13 +195,13 @@ impl Glyphs {
             .unwrap_or(if c >= '\u{2E80}' { 9.0 } else { 6.0 })
     }
 
-    /// The rows of one line of text, as JSON text for boss bars, at most `width` pixels each.
-    pub fn rows(
+    /// Flattens, measures and wraps one line; returns the characters, their styles and advances.
+    fn layout(
         &mut self,
-        files: &BTreeMap<String, Vec<u8>>,
+        files: &FileMap,
         line: &Value,
-        width: f32,
-    ) -> Vec<String> {
+        _width: f32,
+    ) -> (Vec<(char, usize)>, Vec<Style>, Vec<f32>) {
         let (mut chars, mut styles) = (Vec::new(), Vec::new());
         flatten(line, &Style::default(), &mut chars, &mut styles);
         let advances: Vec<f32> = chars
@@ -191,9 +211,24 @@ impl Glyphs {
                 self.advance(files, style.font.as_deref(), c) + if style.bold { 1.0 } else { 0.0 }
             })
             .collect();
+        (chars, styles, advances)
+    }
+
+    /// The rows of one line of text, as JSON text for boss bars, at most `width` pixels each.
+    pub fn rows(&mut self, files: &FileMap, line: &Value, width: f32) -> Vec<Rendered> {
+        let (chars, styles, advances) = self.layout(files, line, width);
         wrap(&chars, &advances, width)
             .into_iter()
-            .map(|range| row(&chars[range.clone()], &advances[range], &styles))
+            .map(|range| row_marked(&chars[range.clone()], &advances[range], &styles))
+            .collect()
+    }
+
+    /// The rows of one line as plain JSON text components: real colors, no negative space.
+    pub fn rows_plain(&mut self, files: &FileMap, line: &Value, width: f32) -> Vec<Rendered> {
+        let (chars, styles, advances) = self.layout(files, line, width);
+        wrap(&chars, &advances, width)
+            .into_iter()
+            .map(|range| row_plain(&chars[range.clone()], &advances[range], &styles))
             .collect()
     }
 }
@@ -228,8 +263,12 @@ fn mark(rgb: u32) -> u32 {
     rgb & 0xF8_F8F8 | 0x03_0303
 }
 
+fn row_width(advances: &[f32]) -> u32 {
+    advances.iter().sum::<f32>().round().max(0.0) as u32
+}
+
 /// One row as JSON text: runs of one style in marked colors, then the negative space.
-fn row(chars: &[(char, usize)], advances: &[f32], styles: &[Style]) -> String {
+fn row_marked(chars: &[(char, usize)], advances: &[f32], styles: &[Style]) -> Rendered {
     let mut parts = Vec::new();
     let mut i = 0;
     while i < chars.len() {
@@ -264,19 +303,63 @@ fn row(chars: &[(char, usize)], advances: &[f32], styles: &[Style]) -> String {
         }
         parts.push(part);
     }
-    let width = advances.iter().sum::<f32>().round().max(0.0) as u32;
+    let width = row_width(advances);
     let back: String = (0..SPACES)
         .filter(|i| width >> i & 1 == 1)
         .map(char_at)
         .collect();
     parts.push(json!({"text": back, "font": SPACE_FONT}));
     // Under an empty root: the parts of an array would take the first one's style.
-    json!({"text": "", "extra": parts}).to_string()
+    Rendered {
+        json: json!({"text": "", "extra": parts}).to_string(),
+        width,
+    }
+}
+
+/// One row as a plain JSON text component: no mark, no negative space.
+fn row_plain(chars: &[(char, usize)], advances: &[f32], styles: &[Style]) -> Rendered {
+    let width = row_width(advances);
+    let mut parts = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let s = chars[i].1;
+        let text: String = chars[i..]
+            .iter()
+            .take_while(|c| c.1 == s)
+            .map(|c| c.0)
+            .collect();
+        i += text.chars().count();
+        let style = &styles[s];
+        let mut part = json!({"text": text});
+        if let Some(rgb) = style.color {
+            part["color"] = json!(format!("#{rgb:06X}"));
+        }
+        for (key, on) in [
+            ("bold", style.bold),
+            ("italic", style.italic),
+            ("underlined", style.underlined),
+            ("strikethrough", style.strikethrough),
+        ] {
+            if on {
+                part[key] = json!(true);
+            }
+        }
+        if let Some(font) = &style.font {
+            part["font"] = json!(font);
+        }
+        parts.push(part);
+    }
+    let json = if parts.is_empty() {
+        json!({"text": ""}).to_string()
+    } else {
+        json!({"text": "", "extra": parts}).to_string()
+    };
+    Rendered { json, width }
 }
 
 /// Advances of a font in the pack (`ns:path` is `assets/ns/font/path.json`): its bitmap and
 /// space providers. The first provider with a character wins, as in the client.
-fn load_font(id: &str, files: &BTreeMap<String, Vec<u8>>) -> HashMap<char, f32> {
+fn load_font(id: &str, files: &FileMap) -> HashMap<char, f32> {
     let mut out = HashMap::new();
     let path = |id: &str, dir: &str, ext: &str| {
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
@@ -316,6 +399,9 @@ fn load_font(id: &str, files: &BTreeMap<String, Vec<u8>>) -> HashMap<char, f32> 
                     continue;
                 }
                 let (cell_w, cell_h) = (w / cols, h / rows.len());
+                if cell_w == 0 || cell_h == 0 {
+                    continue;
+                }
                 let scale = p["height"].as_f64().unwrap_or(8.0) as f32 / cell_h as f32;
                 for (r, row) in rows.iter().enumerate() {
                     for (col, &c) in row.iter().enumerate() {
@@ -387,14 +473,14 @@ mod tests {
     #[test]
     fn measures_marks_and_wraps() {
         let mut g = Glyphs::new();
-        let files = BTreeMap::new();
+        let files = FileMap::new();
         // The rest of an array takes its first element's style.
         let red = g.rows(&files, &json!([{"text": "a", "color": "red"}, "b"]), 250.0);
-        assert_eq!(texts(&red[0])[0], ("ab".into(), "#FB5353".into()));
+        assert_eq!(texts(&red[0].json)[0], ("ab".into(), "#FB5353".into()));
         let line = json!(["", {"text": "ab ", "color": "red"}, {"text": "cd", "extra": [{"text": "!", "bold": true}]}]);
         let rows = g.rows(&files, &line, 250.0);
         assert_eq!(rows.len(), 1);
-        let parts = texts(&rows[0]);
+        let parts = texts(&rows[0].json);
         assert_eq!(parts[0], ("ab ".into(), "#FB5353".into()));
         assert_eq!(parts[1], ("cd".into(), "#FBFBFB".into()));
         // a, b, c, d: 6; space: 4; bold !: 2 + 1. 31 = 16 + 8 + 4 + 2 + 1.
@@ -404,23 +490,65 @@ mod tests {
         );
 
         let rows = g.rows(&files, &json!("aaaa bbbb cccc"), 55.0);
-        let row_texts: Vec<String> = rows.iter().map(|r| texts(r)[0].0.clone()).collect();
+        let row_texts: Vec<String> = rows.iter().map(|r| texts(&r.json)[0].0.clone()).collect();
         assert_eq!(row_texts, ["aaaa bbbb", "cccc"]);
+        assert_eq!(rows[0].width, 52);
         let rows = g.rows(&files, &json!("aaaaaaaaaaaa"), 30.0);
-        assert_eq!(texts(&rows[0])[0].0, "aaaaa");
+        assert_eq!(texts(&rows[0].json)[0].0, "aaaaa");
         assert_eq!(g.rows(&files, &json!(""), 30.0).len(), 1);
+        // Unknown wide glyphs (emoji, CJK) take the 9 px fallback, two of them wrap.
+        let rows = g.rows(&files, &json!("\u{1F600}\u{1F600}"), 11.0);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].width, 9);
+    }
+
+    #[test]
+    fn plain_rows_keep_real_colors_and_no_space_suffix() {
+        let mut g = Glyphs::new();
+        let files = FileMap::new();
+        let rows = g.rows_plain(
+            &files,
+            &json!([{"text": "ab", "color": "red"}, {"text": " c", "bold": true}]),
+            250.0,
+        );
+        assert_eq!(rows.len(), 1);
+        let v: Value = serde_json::from_str(&rows[0].json).unwrap();
+        let parts = v["extra"].as_array().unwrap();
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0]["text"], "ab");
+        assert_eq!(parts[0]["color"], "#FF5555");
+        assert_eq!(parts[1]["text"], " c");
+        assert_eq!(parts[1]["bold"], true);
+        // a, b: 6 + 6; bold space and c: (4 + 1) + (6 + 1).
+        assert_eq!(rows[0].width, 24);
+        let v = rows[0].json.to_lowercase();
+        assert!(!v.contains("soulshale-ui:space"));
+        assert!(!v.contains("shadow_color"));
     }
 
     #[test]
     fn reads_fonts_of_the_pack() {
-        let mut files = BTreeMap::new();
+        let mut files = FileMap::new();
         files.insert(
-            "assets/soulshale-hud/font/space.json".to_owned(),
-            space_font().into_bytes(),
+            "assets/soulshale-ui/font/space.json".to_owned(),
+            space_font().into_bytes().into(),
         );
         let mut g = Glyphs::new();
         assert_eq!(g.advance(&files, Some(SPACE_FONT), '\u{E003}'), -8.0);
         assert_eq!(g.advance(&files, Some("x:missing"), 'a'), 6.0);
         assert_eq!(mark(0xFF_FFFF), 0xFB_FBFB);
+        // Marking a marked color changes nothing (the shader must see the mark on any input).
+        let marked = mark(0x12_3456);
+        assert_eq!(mark(marked), marked);
+        assert_eq!(marked & 0x07_0707, 0x03_0303);
+
+        // A cached font is dropped when the generation changes.
+        g.sync(1);
+        assert_eq!(g.advance(&files, Some(SPACE_FONT), '\u{E003}'), -8.0);
+        files.remove("assets/soulshale-ui/font/space.json");
+        assert_eq!(g.advance(&files, Some(SPACE_FONT), '\u{E003}'), -8.0);
+        g.sync(2);
+        // The removed font is gone: the private-use char falls back to the wide default.
+        assert_eq!(g.advance(&files, Some(SPACE_FONT), '\u{E003}'), 9.0);
     }
 }

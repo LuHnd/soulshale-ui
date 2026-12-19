@@ -1,0 +1,10 @@
+id = "soulshale-ui-gallery"
+name = "UI gallery"
+version = "0.2.0"
+api = "1.0"
+library = "soulshale_ui_gallery"
+threading = "concurrent"
+sleep-safe = true
+# The UI core this plugin shows off (pack, HUD, icons, FX, menus/dialogs, maps).
+soft-depends = ["soulshale-ui"]
+description = "Test consumer of the UI core: HUD pages, icons, FX demos, menus, dialogs and map canvases."

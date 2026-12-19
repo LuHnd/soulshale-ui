@@ -36,5 +36,5 @@ jobs:
         run: |
           cd dist
           sha256sum *.soul > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --title "soulshale-hud $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --title "soulshale-ui $GITHUB_REF_NAME" \
             --notes "Put the \`.soul\` file in \`plugins/\` and restart the server." *.soul SHA256SUMS
