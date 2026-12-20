@@ -1,6 +1,8 @@
 # soulshale-ui-sdk
 
 Typed builders and wrappers for the services of the [`soulshale-ui`](../README.md) plugin.
+Requires `soulshale-ui` 0.6.0 or newer (and Soulshale 0.1.0-beta.34 or newer): `SoulUi::hud`
+is found only when the `soulshale-ui-hud` service is version 2 (widget specs with `trim`).
 
 | Service | SDK |
 |---|---|

@@ -152,28 +152,29 @@ pub struct SoulUi {
 }
 
 impl SoulUi {
-    /// Finds every UI core service (version 1). Call it in `enable` of the plugin.
+    /// Finds the UI core services: version 1 of every table, and `soulshale-ui-hud` version 2
+    /// or newer (widget specs with `trim`). Call it in `enable` of the plugin.
     pub fn find() -> SoulUi {
         SoulUi {
-            pack: find::<abi::UiPack>("soulshale-ui-pack").map(PackService::new),
-            hud: find::<abi::UiHud>("soulshale-ui-hud").map(HudService::new),
-            icons: find::<abi::UiIcons>("soulshale-ui-icons").map(IconsService::new),
-            fx: find::<abi::UiFx>("soulshale-ui-fx").map(FxService::new),
-            menu: find::<abi::UiMenu>("soulshale-ui-menu").map(MenuService::new),
-            map: find::<abi::UiMap>("soulshale-ui-map").map(MapService::new),
+            pack: find::<abi::UiPack>("soulshale-ui-pack", 1).map(PackService::new),
+            hud: find::<abi::UiHud>("soulshale-ui-hud", abi::HUD_TRIM_VERSION).map(HudService::new),
+            icons: find::<abi::UiIcons>("soulshale-ui-icons", 1).map(IconsService::new),
+            fx: find::<abi::UiFx>("soulshale-ui-fx", 1).map(FxService::new),
+            menu: find::<abi::UiMenu>("soulshale-ui-menu", 1).map(MenuService::new),
+            map: find::<abi::UiMap>("soulshale-ui-map", 1).map(MapService::new),
         }
     }
 
-    /// Finds one service table by its `find_service` name.
+    /// Finds one service table by its `find_service` name (version 1 or newer).
     pub fn find_one<T>(name: &str) -> Option<&'static T> {
-        find::<T>(name)
+        find::<T>(name, 1)
     }
 }
 
-fn find<T>(name: &str) -> Option<&'static T> {
+fn find<T>(name: &str, min_version: u32) -> Option<&'static T> {
     // SAFETY: the caller uses only the version 1 layout of table `T` (pinned by the layout tests).
     match unsafe { soulshale_plugin::find_service::<T>(name) } {
-        Ok(Some((table, version))) if version >= 1 => Some(table),
+        Ok(Some((table, version))) if version >= min_version => Some(table),
         _ => None,
     }
 }

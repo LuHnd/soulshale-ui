@@ -17,6 +17,9 @@ plugin authors, and [`soulshale-ui-gallery`](soulshale-ui-gallery), a demo plugi
 
 ## Install
 
+Requires Soulshale 0.1.0-beta.34 or newer (built against
+`soulshale-plugin` v0.1.0-beta.34+mc26.4).
+
 Put `soulshale-ui-<version>.soul` into the server's `plugins/` folder and set `port` in
 `plugins/soulshale-ui/config.toml` to a TCP port players can reach. The pack is served there
 (or through `public-url` behind a proxy) and offered on join.
@@ -52,7 +55,10 @@ hud.set_widget(player, "my-plugin", "main", &Widget::new().line("Hello"))?;
 ```
 
 Raw tables are in [src/abi.rs](src/abi.rs); find them with
-`soulshale_plugin::find_service::<UiHud>("soulshale-ui-hud")`.
+`soulshale_plugin::find_service::<UiHud>("soulshale-ui-hud")`. Service versions: `UiPack`,
+`UiIcons`, `UiFx`, `UiMenu` and `UiMap` are version 1; `UiHud` is provided as version 2 (the
+same table layout; widget specs gained `trim`). Raw callers that send `trim` must check
+`version >= 2`; the SDK 0.3 `SoulUi::find()` exposes `hud` only when version 2 is present.
 
 All functions are thread-safe and return a status code:
 

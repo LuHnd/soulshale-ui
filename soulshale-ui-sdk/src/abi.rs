@@ -1,10 +1,16 @@
-//! The C ABI tables of the Soulshale UI core (`soulshale-ui` 0.4.0), version 1.
+//! The C ABI tables of the Soulshale UI core (`soulshale-ui` 0.6.0).
+//!
+//! The table layouts are version 1; `soulshale-ui-hud` is provided as service version 2
+//! (same table, widget specs add `trim`).
 //!
 //! The layouts match `../src/abi.rs`; the layout tests at the bottom pin them.
 
 #![allow(dead_code)]
 
 use std::ffi::c_void;
+
+/// The `soulshale-ui-hud` service version that understands `trim` in widget specs.
+pub const HUD_TRIM_VERSION: u32 = 2;
 
 /// Status codes returned by the UI core services.
 pub mod code {

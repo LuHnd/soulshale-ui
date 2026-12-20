@@ -36,5 +36,11 @@ jobs:
         run: |
           cd dist
           sha256sum *.soul > SHA256SUMS
+          notes=$(cat <<'EOF'
+          Requires Soulshale 0.1.0-beta.34 or newer (built against soulshale-plugin v0.1.0-beta.34+mc26.4).
+
+          Put the `.soul` file in `plugins/`, set `port` in `plugins/soulshale-ui/config.toml`, and restart the server.
+          EOF
+          )
           gh release create "$GITHUB_REF_NAME" --title "soulshale-ui $GITHUB_REF_NAME" \
-            --notes "Put the \`.soul\` file in \`plugins/\` and restart the server." *.soul SHA256SUMS
+            --notes "$notes" *.soul SHA256SUMS

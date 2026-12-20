@@ -261,7 +261,7 @@ impl ConcurrentPlugin for Plugin {
             ),
             (
                 "soulshale-ui-hud",
-                soulshale_plugin::provide_service("soulshale-ui-hud", 1, &HUD_TABLE),
+                soulshale_plugin::provide_service("soulshale-ui-hud", 2, &HUD_TABLE),
             ),
             (
                 "soulshale-ui-icons",
@@ -575,7 +575,7 @@ static PACK_TABLE: UiPack = UiPack {
 };
 
 // ---------------------------------------------------------------------------------------------
-// `soulshale-ui-hud` v1
+// `soulshale-ui-hud` v2 (the same table; version 2 adds `trim` to widget specs)
 
 unsafe extern "C" fn hud_set_widget_abi(
     player_hi: u64,
