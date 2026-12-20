@@ -33,7 +33,7 @@ pub mod text;
 pub use canvas::{Canvas, Color, Image, Rect};
 pub use events::{DialogAction, MenuClick, MenuClose, MenuSubmit};
 pub use fx::{ActionBar, FxService, Particle, Sidebar, Sound, Tab, Title, Toast, ToastStyle};
-pub use hud::{Fallback, HudService, Measure, PackState, Widget};
+pub use hud::{Fallback, HudService, Measure, PackState, Trim, Widget};
 pub use icons::{IconChar, IconsService};
 pub use maps::{Cursor, MapService, MapSpec};
 pub use menu::{
@@ -186,7 +186,7 @@ pub mod prelude {
         DialogType, Error, Fallback, FxService, HudService, IconChar, IconsService, Image,
         InputSpec, MapService, MapSpec, MenuClick, MenuClose, MenuService, MenuSlot, MenuSpec,
         MenuSubmit, PackInfo, PackService, PackState, Particle, Result, Session, Sidebar, SoulUi,
-        Sound, Tab, Title, Toast, ToastStyle, UiText, Uuid, Widget, settle, settle_unit,
+        Sound, Tab, Title, Toast, ToastStyle, Trim, UiText, Uuid, Widget, settle, settle_unit,
         uuid_from_str, uuid_to_string,
     };
     pub use soulshale_plugin::prelude::*;

@@ -124,8 +124,11 @@ A line is a Minecraft text component: text parts with `color`, `bold`, `italic`,
 
 Widgets are ordered by `priority` (higher first), `order` (lower first), then owner and key.
 `max_rows` cuts a widget after wrapping; `per-owner-rows` quotas rows per owner; `fallback`
-(`none`, `actionbar`, `chat`) is used while the pack is not loaded. The action bar fallback is
-registered in the FX action bar slot under the internal owner `soulshale-ui` at priority 0.
+(`none`, `actionbar`, `chat`) is used while the pack is not loaded. `trim` (`"end"` by default,
+or `"start"`) chooses which rows go when a widget has more rows than `max_rows` or the HUD has
+room for: `"end"` keeps the first rows, `"start"` keeps the last ones (a chat feed). The action
+bar fallback is registered in the FX action bar slot under the internal owner `soulshale-ui` at
+priority 0.
 
 ## `soulshale-ui-pack`
 

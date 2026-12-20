@@ -37,6 +37,31 @@ impl Fallback {
     }
 }
 
+/// Which rows of a widget are dropped when it has more rows than `max_rows` or the HUD has
+/// room for: `end` (the default) keeps the first rows, `start` keeps the last ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trim {
+    End,
+    Start,
+}
+
+impl Trim {
+    pub fn name(self) -> &'static str {
+        match self {
+            Trim::End => "end",
+            Trim::Start => "start",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Trim> {
+        match s {
+            "end" => Some(Trim::End),
+            "start" => Some(Trim::Start),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct WidgetSpec {
     pub slot: String,
@@ -45,6 +70,7 @@ pub struct WidgetSpec {
     pub max_rows: u32,
     pub visible: bool,
     pub fallback: Fallback,
+    pub trim: Trim,
     pub lines: Vec<Value>,
     /// Canonical JSON of the known fields, for "identical content" checks.
     pub canonical: String,
@@ -100,6 +126,11 @@ impl WidgetSpec {
             Some(Value::String(s)) => Fallback::parse(s).ok_or(code::BAD_SPEC)?,
             Some(_) => return Err(code::BAD_SPEC),
         };
+        let trim = match obj.get("trim") {
+            None => Trim::End,
+            Some(Value::String(s)) => Trim::parse(s).ok_or(code::BAD_SPEC)?,
+            Some(_) => return Err(code::BAD_SPEC),
+        };
         let mut spec = WidgetSpec {
             slot,
             priority,
@@ -107,6 +138,7 @@ impl WidgetSpec {
             max_rows,
             visible,
             fallback,
+            trim,
             lines,
             canonical: String::new(),
         };
@@ -123,6 +155,7 @@ impl WidgetSpec {
             "max_rows": self.max_rows,
             "visible": self.visible,
             "fallback": self.fallback.name(),
+            "trim": self.trim.name(),
             "lines": self.lines,
         })
         .to_string()
@@ -150,10 +183,11 @@ mod tests {
         assert_eq!(s.max_rows, 0);
         assert!(s.visible);
         assert_eq!(s.fallback, Fallback::None);
+        assert_eq!(s.trim, Trim::End);
         assert_eq!(s.lines, vec![Value::String("hi".into())]);
 
         let full = WidgetSpec::parse(
-            br##"{"slot":"top_left","priority":-5,"order":3,"max_rows":7,"visible":false,"fallback":"chat","lines":[]}"##,
+            br##"{"slot":"top_left","priority":-5,"order":3,"max_rows":7,"visible":false,"fallback":"chat","trim":"start","lines":[]}"##,
         )
         .unwrap();
         assert_eq!(full.priority, -5);
@@ -161,6 +195,7 @@ mod tests {
         assert_eq!(full.max_rows, 7);
         assert!(!full.visible);
         assert_eq!(full.fallback, Fallback::Chat);
+        assert_eq!(full.trim, Trim::Start);
         assert!(full.lines.is_empty());
 
         // Same known fields in another order: same canonical form.
@@ -193,6 +228,14 @@ mod tests {
         );
         assert_eq!(
             WidgetSpec::parse(br#"{"lines":[],"fallback":"title"}"#).unwrap_err(),
+            code::BAD_SPEC
+        );
+        assert_eq!(
+            WidgetSpec::parse(br#"{"lines":[],"trim":"middle"}"#).unwrap_err(),
+            code::BAD_SPEC
+        );
+        assert_eq!(
+            WidgetSpec::parse(br#"{"lines":[],"trim":1}"#).unwrap_err(),
             code::BAD_SPEC
         );
         assert_eq!(

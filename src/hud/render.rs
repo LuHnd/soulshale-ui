@@ -7,7 +7,7 @@ use soulshale_plugin::abi;
 use soulshale_plugin::prelude::*;
 use soulshale_plugin::raw::bossbars;
 
-use crate::hud::spec::{Fallback, WidgetSpec};
+use crate::hud::spec::{Fallback, Trim, WidgetSpec};
 use crate::text::{FileMap, Glyphs, Rendered};
 
 /// What a widget renders from: text components laid out with the pack's glyph metrics.
@@ -26,6 +26,7 @@ pub struct WidgetSnap {
     pub order: i32,
     pub max_rows: u32,
     pub fallback: Fallback,
+    pub trim: Trim,
     pub kind: Kind,
 }
 
@@ -50,9 +51,10 @@ pub struct Layout {
 /// Lays widgets out into at most `max_total` rows.
 ///
 /// Order: `priority` descending, `order` ascending, `owner` ascending, `key` ascending. Each
-/// widget's lines are wrapped at `width` and cut to `max_rows` (when non-zero). With
-/// `per_owner > 0`, an owner gets at most that many rows; its extra rows are skipped and later
-/// widgets still fill the remaining space.
+/// widget's lines are wrapped at `width` and cut to `max_rows` (when non-zero). Trim `end`
+/// (the default) keeps the first rows and drops the rest; trim `start` keeps the last rows
+/// instead. With `per_owner > 0`, an owner gets at most that many rows; its extra rows are
+/// skipped and later widgets still fill the remaining space.
 ///
 /// `plain` renders unmarked text (real colours, no negative space) and leaves out widgets
 /// without a fallback, for showing without the pack.
@@ -100,28 +102,25 @@ pub fn layout(
                 rows
             }
         };
-        if w.max_rows > 0 {
-            rows.truncate(w.max_rows as usize);
+        if w.max_rows > 0 && rows.len() > w.max_rows as usize {
+            trim_rows(&mut rows, w.max_rows as usize, w.trim);
         }
         let used = owner_rows.entry(w.owner.as_str()).or_insert(0);
-        let mut placed = Vec::new();
-        for row in rows {
-            if out.rows.len() >= max_total {
-                break;
-            }
-            if per_owner > 0 && *used >= per_owner {
-                break;
-            }
-            *used += 1;
-            placed.push(row.clone());
-            out.rows.push(row);
+        let mut room = max_total.saturating_sub(out.rows.len());
+        if per_owner > 0 {
+            room = room.min(per_owner.saturating_sub(*used));
         }
-        if !placed.is_empty() {
+        if rows.len() > room {
+            trim_rows(&mut rows, room, w.trim);
+        }
+        if !rows.is_empty() {
+            *used += rows.len();
+            out.rows.extend(rows.iter().cloned());
             out.widgets.push(WidgetRows {
                 owner: w.owner.clone(),
                 key: w.key.clone(),
                 fallback: w.fallback,
-                rows: placed,
+                rows,
             });
         }
         if out.rows.len() >= max_total {
@@ -129,6 +128,16 @@ pub fn layout(
         }
     }
     out
+}
+
+/// Keeps at most `keep` rows, dropping them from the end or from the start.
+fn trim_rows(rows: &mut Vec<Rendered>, keep: usize, trim: Trim) {
+    match trim {
+        Trim::End => rows.truncate(keep),
+        Trim::Start => {
+            rows.drain(..rows.len() - keep);
+        }
+    }
 }
 
 /// The boss bar key of a player's row (the plugin's id is the namespace).
@@ -259,6 +268,7 @@ mod tests {
             order: s.order,
             max_rows: s.max_rows,
             fallback: s.fallback,
+            trim: s.trim,
             kind: Kind::Lines(s),
         }
     }
@@ -452,6 +462,92 @@ mod tests {
             false,
         );
         assert_eq!(texts(&l.rows), ["shown"]);
+    }
+
+    #[test]
+    fn trim_start_keeps_the_last_rows() {
+        let mut g = Glyphs::new();
+        let files = FileMap::new();
+        let mut feed = (*spec(
+            lines(&["old1", "old2", "new1"]),
+            0,
+            0,
+            0,
+            true,
+            Fallback::None,
+        ))
+        .clone();
+        feed.trim = Trim::Start;
+        feed.canonical = feed.canonical_json();
+        let feed = Arc::new(feed);
+        // Only two rows of room: the newest two messages stay.
+        let l = layout(
+            &mut g,
+            &files,
+            &[snap("a", "feed", Arc::clone(&feed))],
+            250.0,
+            2,
+            0,
+            false,
+        );
+        assert_eq!(texts(&l.rows), ["old2", "new1"]);
+        // The default trim end keeps the first rows.
+        let l = layout(
+            &mut g,
+            &files,
+            &[snap("a", "feed", Arc::clone(&feed))],
+            250.0,
+            5,
+            0,
+            false,
+        );
+        assert_eq!(texts(&l.rows), ["old1", "old2", "new1"]);
+        let mut head = (*feed).clone();
+        head.trim = Trim::End;
+        head.canonical = head.canonical_json();
+        let l = layout(
+            &mut g,
+            &files,
+            &[snap("a", "head", Arc::new(head))],
+            250.0,
+            2,
+            0,
+            false,
+        );
+        assert_eq!(texts(&l.rows), ["old1", "old2"]);
+
+        // max_rows keeps the last rows too, after wrapping.
+        let mut wrapped =
+            (*spec(lines(&["aaaa bbbb cccc"]), 0, 0, 1, true, Fallback::None)).clone();
+        wrapped.trim = Trim::Start;
+        wrapped.canonical = wrapped.canonical_json();
+        let l = layout(
+            &mut g,
+            &files,
+            &[snap("a", "wrapped", Arc::new(wrapped))],
+            55.0,
+            10,
+            0,
+            false,
+        );
+        assert_eq!(texts(&l.rows), ["cccc"]);
+
+        // The per-owner quota trims the start as well.
+        let lead = snap(
+            "a",
+            "lead",
+            spec(lines(&["a1", "a2"]), 10, 0, 0, true, Fallback::None),
+        );
+        let l = layout(
+            &mut g,
+            &files,
+            &[lead, snap("a", "feed", Arc::clone(&feed))],
+            250.0,
+            5,
+            3,
+            false,
+        );
+        assert_eq!(texts(&l.rows), ["a1", "a2", "new1"]);
     }
 
     #[test]

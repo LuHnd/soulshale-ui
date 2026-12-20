@@ -59,6 +59,7 @@ let widget = Widget::new()
     .priority(10)
     .fallback(Fallback::Actionbar)
     .max_rows(4)
+    .trim(Trim::Start) // keep the last rows (a chat feed) instead of the first
     .line(line)
     .lines([UiText::plain("Depth: 42")]);
 hud.set_widget(player, "my-plugin", "main", &widget)?;

@@ -109,6 +109,7 @@ fn widget_snaps(player: &PlayerHud) -> Vec<WidgetSnap> {
                 order: spec.order,
                 max_rows: spec.max_rows,
                 fallback: spec.fallback,
+                trim: spec.trim,
                 kind: Kind::Lines(Arc::clone(&widget.spec)),
             }
         })

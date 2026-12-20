@@ -24,6 +24,23 @@ impl Fallback {
     }
 }
 
+/// Which rows of a widget are dropped when it is taller than its `max_rows` or the HUD has
+/// room for: `End` (the default) keeps the first rows, `Start` keeps the last ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trim {
+    Start,
+    End,
+}
+
+impl Trim {
+    pub fn name(self) -> &'static str {
+        match self {
+            Trim::Start => "start",
+            Trim::End => "end",
+        }
+    }
+}
+
 /// A HUD widget: lines shown in the top-left corner, ordered by priority and cut to `max_rows`.
 #[derive(Clone, Debug)]
 pub struct Widget {
@@ -33,6 +50,7 @@ pub struct Widget {
     pub max_rows: u32,
     pub visible: bool,
     pub fallback: Fallback,
+    pub trim: Trim,
     pub lines: Vec<UiText>,
 }
 
@@ -44,6 +62,7 @@ impl Default for Widget {
             max_rows: 0,
             visible: true,
             fallback: Fallback::None,
+            trim: Trim::End,
             lines: Vec::new(),
         }
     }
@@ -79,6 +98,11 @@ impl Widget {
         self
     }
 
+    pub fn trim(mut self, trim: Trim) -> Self {
+        self.trim = trim;
+        self
+    }
+
     pub fn line(mut self, line: impl Into<UiText>) -> Self {
         self.lines.push(line.into());
         self
@@ -97,6 +121,7 @@ impl Widget {
             "max_rows": self.max_rows,
             "visible": self.visible,
             "fallback": self.fallback.name(),
+            "trim": self.trim.name(),
             "lines": self.lines.iter().map(|l| l.value().clone()).collect::<Vec<_>>(),
         })
     }
@@ -282,6 +307,7 @@ mod tests {
             .order(2)
             .max_rows(3)
             .fallback(Fallback::Actionbar)
+            .trim(Trim::Start)
             .line(UiText::color("Depth", "#A0A0A0"))
             .lines([UiText::plain("42")]);
         let v = w.spec();
@@ -291,6 +317,8 @@ mod tests {
         assert_eq!(v["max_rows"], 3);
         assert_eq!(v["visible"], true);
         assert_eq!(v["fallback"], "actionbar");
+        assert_eq!(v["trim"], "start");
+        assert_eq!(Widget::new().spec()["trim"], "end");
         assert_eq!(v["lines"].as_array().unwrap().len(), 2);
         assert_eq!(v["lines"][0], json!({"text": "Depth", "color": "#A0A0A0"}));
         assert_eq!(
