@@ -15,6 +15,21 @@ shared resource pack and six services other plugins build UI on:
 The workspace also contains [`soulshale-ui-sdk`](soulshale-ui-sdk), a typed Rust wrapper for
 plugin authors, and [`soulshale-ui-gallery`](soulshale-ui-gallery), a demo plugin.
 
+## Screenshots
+
+From `soulshale-ui-gallery` on Minecraft 26.4 with only the server's resource pack (1920×991,
+GUI scale 3):
+
+| | |
+|---|---|
+| ![Chest menu](screenshots/menu.png) Gallery Shop: 9×6 chest menu with pack item models and icon tooltips (`/gallery menu`) | ![FX](screenshots/fx.png) Logo title, sidebar, action bar and HUD card (`/gallery fx`) |
+| ![Map canvas](screenshots/canvas-map.png) Map canvas in hand: gem icon, radar, spectrum and bars (`/gallery canvas`) | ![Dialog](screenshots/dialog.png) Native dialog with text, toggle, option and range inputs (`/gallery dialog`) |
+| ![HUD: mining](screenshots/hud-mining.png) HUD card: mining telemetry (`/gallery mining`) | ![HUD: text styles](screenshots/hud-styles.png) HUD card: text styles, colours, gradient and icon font (`/gallery styles`) |
+| ![HUD: tactical map](screenshots/hud-map.png) HUD card: tactical map with bitmap icons (`/gallery map`) | ![HUD: strip glyphs](screenshots/hud-panel.png) HUD card: six 250×10 strip glyphs with live text on top (`/gallery panel`) |
+
+The HUD cards are drawn from six 250×10 strip glyphs (`head_*` and `body_1`..`body_5`) joined
+with negative space in the core's space font; see [`soulshale-ui-gallery`](soulshale-ui-gallery).
+
 ## Install
 
 Requires Soulshale 0.1.0-beta.34 or newer (built against
@@ -56,9 +71,12 @@ hud.set_widget(player, "my-plugin", "main", &Widget::new().line("Hello"))?;
 
 Raw tables are in [src/abi.rs](src/abi.rs); find them with
 `soulshale_plugin::find_service::<UiHud>("soulshale-ui-hud")`. Service versions: `UiPack`,
-`UiIcons`, `UiFx`, `UiMenu` and `UiMap` are version 1; `UiHud` is provided as version 2 (the
-same table layout; widget specs gained `trim`). Raw callers that send `trim` must check
-`version >= 2`; the SDK 0.3 `SoulUi::find()` exposes `hud` only when version 2 is present.
+`UiFx`, `UiMenu` and `UiMap` are version 1; `UiHud` is provided as version 2 (same table layout;
+widget specs gained `trim`); `UiIcons` is provided as version 2 (the version 1 table prefix
+plus `register_ascent` appended to the table). Raw callers that send `trim` need `UiHud`
+version 2 and raw callers of `register_ascent` need `UiIcons` version 2. The SDK's
+`SoulUi::find()` exposes `hud` only when `UiHud` version 2 is present; the icons service is
+found with version 1 and `register_ascent` returns `DISABLED` on a version 1 table.
 
 All functions are thread-safe and return a status code:
 
@@ -154,7 +172,15 @@ Registers PNG images as glyphs of `<owner>:<font>`, generating
 `assets/<owner>/textures/ui/<font>/<name>.png` and `assets/<owner>/font/<font>.json`.
 
 - `register(owner, font, name, png, height, out_char)`: PNG ≤ 256×256 and 64 KiB, `height`
-  1..64 GUI pixels; returns the code point (`U+E000..U+E3FF`); same name keeps its code point.
+  1..64 GUI pixels; the ascent is `height - 1`; returns the code point (`U+E000..U+E3FF`); same
+  name keeps its code point.
+- `register_ascent(owner, font, name, png, height, ascent, out_char)` (`soulshale-ui-icons`
+  version 2): the same with an explicit `ascent` (0..64 GUI pixels from the baseline up to the
+  glyph top). The glyph starts `ascent` pixels above the text baseline: 10 px icons with
+  ascent 9 sit 2 px above their line, and `ascent = 7` puts the glyph top on the line top (the
+  baseline is 7 px below it). Keep a glyph inside its boss-bar row band (text rows sit in
+  19 px bands; taller glyphs are placed per vertex and come out misplaced): the gallery draws
+  its 250×60 HUD cards as six 10 px strips with ascent 7.
 - `remove(owner, font, name)`, `clear(owner)`.
 
 Use the returned character as `{"text": "\uE000", "font": "<owner>:<font>"}`.
@@ -204,12 +230,16 @@ Common spec fields: `kind` (`"menu"` default, `"input"`, `"dialog"`), `id` (echo
   "slots": [
     {"slot": 13, "item": "minecraft:diamond", "count": 1,
      "name": {"text": "Diamond"}, "lore": [{"text": "Costs 5 gold"}],
-     "glint": true, "button": "buy"}
+     "glint": true, "item_model": "my-plugin:slot_bg", "button": "buy"}
   ]
 }
 ```
 
-`layout` is `generic_9x1`..`generic_9x6` (with or without `minecraft:`). Slots are unique and
+`layout` is `generic_9x1`..`generic_9x6` (with or without `minecraft:`). Each slot has an `item`
+(base stack), optional `count`, `name` and `lore` components, `glint`, `item_model` and a
+`button` id. `item_model` sets the `minecraft:item_model` component to `<namespace>:<path>`,
+the item model definition `assets/<namespace>/items/<path>.json` contributed to the pack, so a
+plugin can replace the vanilla look of its items with its own textures. Slots are unique and
 inside the layout. Menus are read-only: clicks and drags in them are cancelled by the core and
 reported as events; inventories are never modified.
 

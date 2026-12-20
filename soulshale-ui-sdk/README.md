@@ -1,8 +1,10 @@
 # soulshale-ui-sdk
 
 Typed builders and wrappers for the services of the [`soulshale-ui`](../README.md) plugin.
-Requires `soulshale-ui` 0.6.0 or newer (and Soulshale 0.1.0-beta.34 or newer): `SoulUi::hud`
-is found only when the `soulshale-ui-hud` service is version 2 (widget specs with `trim`).
+Requires Soulshale 0.1.0-beta.34 or newer. `SoulUi::hud` is found only when the
+`soulshale-ui-hud` service is version 2 (widget specs with `trim`);
+`IconsService::register_ascent` needs `soulshale-ui-icons` version 2 (the version 1 calls
+`register`, `remove` and `clear` work on both).
 
 | Service | SDK |
 |---|---|
@@ -82,6 +84,11 @@ pack.remove("my-plugin", "assets/my-plugin/ui/note.txt")?;
 
 let icon = icons.register("my-plugin", "icons", "gem", png_bytes, 8)?;
 // UiText::icon(icon.ch, "my-plugin:icons")
+
+// An explicit ascent (0..64 px from the baseline to the glyph top; icons default to height - 1):
+// a 10 px HUD strip with ascent 7 starts at the top of its line.
+let strip = icons.register_ascent("my-plugin", "icons", "card_header", png_bytes, 10, 7)?;
+
 icons.remove("my-plugin", "icons", "gem")?;
 ```
 
@@ -117,6 +124,7 @@ let menu = MenuSpec::new("shop")
     .slot(MenuSlot::new(13, "minecraft:diamond")
         .name(UiText::plain("Diamond"))
         .lore([UiText::plain("Costs 5 gold")])
+        .item_model("my-plugin:slot_bg") // minecraft:item_model from the pack
         .button("buy"));
 let session: Session = menus.open(player, "my-plugin", &menu)?;
 

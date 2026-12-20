@@ -153,12 +153,15 @@ pub struct SoulUi {
 
 impl SoulUi {
     /// Finds the UI core services: version 1 of every table, and `soulshale-ui-hud` version 2
-    /// or newer (widget specs with `trim`). Call it in `enable` of the plugin.
+    /// or newer (widget specs with `trim`). `soulshale-ui-icons` version 1 is enough for
+    /// [`IconsService::register`]; version 2 adds [`IconsService::register_ascent`]. Call it in
+    /// `enable` of the plugin.
     pub fn find() -> SoulUi {
         SoulUi {
             pack: find::<abi::UiPack>("soulshale-ui-pack", 1).map(PackService::new),
             hud: find::<abi::UiHud>("soulshale-ui-hud", abi::HUD_TRIM_VERSION).map(HudService::new),
-            icons: find::<abi::UiIcons>("soulshale-ui-icons", 1).map(IconsService::new),
+            icons: find_versioned::<abi::UiIcons>("soulshale-ui-icons", 1)
+                .map(|(table, version)| IconsService::new(table, version)),
             fx: find::<abi::UiFx>("soulshale-ui-fx", 1).map(FxService::new),
             menu: find::<abi::UiMenu>("soulshale-ui-menu", 1).map(MenuService::new),
             map: find::<abi::UiMap>("soulshale-ui-map", 1).map(MapService::new),
@@ -172,9 +175,13 @@ impl SoulUi {
 }
 
 fn find<T>(name: &str, min_version: u32) -> Option<&'static T> {
-    // SAFETY: the caller uses only the version 1 layout of table `T` (pinned by the layout tests).
+    find_versioned::<T>(name, min_version).map(|(table, _)| table)
+}
+
+fn find_versioned<T>(name: &str, min_version: u32) -> Option<(&'static T, u32)> {
+    // SAFETY: the caller uses only the table layout its version promises (pinned by the layout tests).
     match unsafe { soulshale_plugin::find_service::<T>(name) } {
-        Ok(Some((table, version))) if version >= min_version => Some(table),
+        Ok(Some((table, version))) if version >= min_version => Some((table, version)),
         _ => None,
     }
 }

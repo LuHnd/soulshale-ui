@@ -97,6 +97,10 @@ fn item_of_slot(slot: &SlotSpec) -> Result<ItemStack> {
     if slot.glint {
         let _ = stack.set_component("minecraft:enchantment_glint_override", "true");
     }
+    if let Some(model) = &slot.item_model {
+        let snbt = serde_json::to_string(model).unwrap_or_default();
+        stack.set_component("minecraft:item_model", &snbt)?;
+    }
     Ok(stack)
 }
 

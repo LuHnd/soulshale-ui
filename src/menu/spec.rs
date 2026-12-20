@@ -57,6 +57,7 @@ pub struct SlotSpec {
     pub name: Option<Value>,
     pub lore: Vec<Value>,
     pub glint: bool,
+    pub item_model: Option<String>,
     pub button: Option<String>,
 }
 
@@ -241,6 +242,11 @@ fn parse_slot(v: &Value, container_slots: u32) -> Result<SlotSpec, u32> {
         Some(_) => return Err(code::BAD_SPEC),
     };
     let glint = spec::bool_or(obj, "glint", false)?;
+    let item_model = match spec::opt_str(obj, "item_model")? {
+        Some(m) if valid_item_name(&m) => Some(m),
+        Some(_) => return Err(code::BAD_SPEC),
+        None => None,
+    };
     let button = match spec::opt_str(obj, "button")? {
         Some(b) if valid_text_key(&b) => Some(b),
         Some(_) => return Err(code::BAD_SPEC),
@@ -253,6 +259,7 @@ fn parse_slot(v: &Value, container_slots: u32) -> Result<SlotSpec, u32> {
         name,
         lore,
         glint,
+        item_model,
         button,
     })
 }
@@ -626,7 +633,8 @@ fn slots_json(slots: &[SlotSpec]) -> Value {
             .map(|s| {
                 json!({
                     "slot": s.slot, "item": s.item, "count": s.count, "name": s.name,
-                    "lore": s.lore, "glint": s.glint, "button": s.button,
+                    "lore": s.lore, "glint": s.glint, "item_model": s.item_model,
+                    "button": s.button,
                 })
             })
             .collect(),
@@ -670,6 +678,7 @@ pub fn parse_spec(bytes: &[u8]) -> Result<ParsedSpec, u32> {
                 name: Some(json!({"text": initial})),
                 lore: Vec::new(),
                 glint: false,
+                item_model: None,
                 button: None,
             }]
         }
@@ -940,6 +949,23 @@ mod tests {
         assert_eq!(p.canonical, q.canonical);
         let r = parse(json!({"id": "shop", "layout": "generic_9x3", "slots": []})).unwrap();
         assert_ne!(p.canonical, r.canonical);
+        // A slot may carry an item_model component id; malformed ids are rejected.
+        let m = parse(json!({
+            "id": "shop", "layout": "generic_9x3",
+            "slots": [{"slot": 0, "item": "minecraft:paper", "item_model": "myplug:slot_bg"}]
+        }))
+        .unwrap();
+        assert_eq!(m.slots[0].item_model.as_deref(), Some("myplug:slot_bg"));
+        for bad in ["", "Bad:model", "myplug:Slot"] {
+            assert_eq!(
+                parse(json!({
+                    "id": "shop", "layout": "generic_9x3",
+                    "slots": [{"slot": 0, "item": "minecraft:paper", "item_model": bad}]
+                }))
+                .unwrap_err(),
+                code::BAD_SPEC
+            );
+        }
     }
 
     #[test]

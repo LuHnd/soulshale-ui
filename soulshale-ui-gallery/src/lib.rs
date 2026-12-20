@@ -1,18 +1,17 @@
 //! UI gallery: a test consumer of the Soulshale UI core, built on the `soulshale-ui-sdk` crate.
 //!
-//! HUD pages (`/gallery next`, `/gallery <page>`) show the limits of the HUD text overlay;
-//! the other commands show the rest of the UI core:
+//! HUD pages (`/gallery next`, `/gallery <page>`) draw a 250×60 card from six 250×10 strip
+//! glyphs with five live text rows on top of it; the other commands show the rest of the UI core:
 //!
-//! - `/gallery menu` — a paginated chest menu with bitmap icons in item names, buttons and
-//!   in-place `update` on every click;
+//! - `/gallery menu` — a paginated 9×6 chest menu with custom item models, icons in names and
+//!   lore, buttons and in-place `update` on every click;
 //! - `/gallery input` — an anvil text prompt (`menu_submit`);
 //! - `/gallery dialog` and `/gallery confirm` — native dialogs with text, boolean, option and
 //!   number inputs, and notice/confirmation buttons (`dialog_action`);
-//! - `/gallery fx` — title, toast, sound, particles, action bar with TTL, sidebar scoreboard
-//!   (right side of the screen) and tab list header/footer;
+//! - `/gallery fx` — title, sound, action bar with TTL, sidebar scoreboard and tab list
+//!   header/footer;
 //! - `/gallery canvas` — a 128×128 map item drawn at 5 fps with dirty rectangles and cursors.
 
-use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
@@ -29,6 +28,151 @@ use soulshale_ui_sdk::{
 const OWNER: &str = "soulshale-ui-gallery";
 const ICON_FONT: &str = "icons";
 
+macro_rules! png {
+    ($name:literal) => {
+        include_bytes!(concat!("../assets/", $name))
+    };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Palette
+
+const GOLD: &str = "#FFD166";
+const AQUA: &str = "#5CE1E6";
+const GREEN: &str = "#7AE582";
+const RED: &str = "#FF6B6B";
+const ORANGE: &str = "#FFA94D";
+const VIOLET: &str = "#C19CFF";
+const BLUE: &str = "#7AA2F7";
+const WHITE: &str = "#F2F5FF";
+const SOFT: &str = "#B8C2E0";
+const DIM: &str = "#7C88AD";
+const BAR_EMPTY: &str = "#3A4568";
+
+// ---------------------------------------------------------------------------------------------
+// Embedded assets
+
+/// The bitmap glyphs of the `icons` font, in registration order: `(name, png, height, ascent)`.
+///
+/// The first sixteen are 10×10 glyphs for lines and tooltips, and `logo` is a 216×28 wordmark
+/// registered at 7 px (titles draw text at 4×, so it is 84 px tall and exactly 3 px per art
+/// pixel on a GUI scale 3 client).
+/// Each HUD card is six 250×10 strips, one per HUD row: a per-page header strip (`head_*`) and
+/// five shared body strips (`body_1`..`body_5`). The strips use ascent 7, so a strip starts at
+/// the top of its line and the six strips of consecutive rows tile a 250×60 card without gaps.
+/// Each row joins its strip with 249 px of negative space and then the live text, which draws
+/// on top of the strip from its left edge.
+const ICONS: [(&str, &[u8], u32, u32); 30] = [
+    ("gem", png!("icons/gem.png"), 10, 9),
+    ("sapphire", png!("icons/sapphire.png"), 10, 9),
+    ("heart", png!("icons/heart.png"), 10, 9),
+    ("star", png!("icons/star.png"), 10, 9),
+    ("alert", png!("icons/alert.png"), 10, 9),
+    ("coin", png!("icons/coin.png"), 10, 9),
+    ("gas", png!("icons/gas.png"), 10, 9),
+    ("pickaxe", png!("icons/pickaxe.png"), 10, 9),
+    ("clock", png!("icons/clock.png"), 10, 9),
+    ("bolt", png!("icons/bolt.png"), 10, 9),
+    ("shield", png!("icons/shield.png"), 10, 9),
+    ("skull", png!("icons/skull.png"), 10, 9),
+    ("crown", png!("icons/crown.png"), 10, 9),
+    ("key", png!("icons/key.png"), 10, 9),
+    ("flame", png!("icons/flame.png"), 10, 9),
+    ("scroll", png!("icons/scroll.png"), 10, 9),
+    ("logo", png!("logo.png"), 7, 6),
+    ("head_status", png!("cards/head_status.png"), 10, 7),
+    ("head_mining", png!("cards/head_mining.png"), 10, 7),
+    ("head_map", png!("cards/head_map.png"), 10, 7),
+    ("head_chat", png!("cards/head_chat.png"), 10, 7),
+    ("head_notices", png!("cards/head_notices.png"), 10, 7),
+    ("head_quests", png!("cards/head_quests.png"), 10, 7),
+    ("head_styles", png!("cards/head_styles.png"), 10, 7),
+    ("head_panel", png!("cards/head_panel.png"), 10, 7),
+    ("body_1", png!("cards/body_1.png"), 10, 7),
+    ("body_2", png!("cards/body_2.png"), 10, 7),
+    ("body_3", png!("cards/body_3.png"), 10, 7),
+    ("body_4", png!("cards/body_4.png"), 10, 7),
+    ("body_5", png!("cards/body_5.png"), 10, 7),
+];
+const GEM: usize = 0;
+const SAPPHIRE: usize = 1;
+const HEART: usize = 2;
+const STAR: usize = 3;
+const ALERT: usize = 4;
+const COIN: usize = 5;
+const GAS: usize = 6;
+const PICKAXE: usize = 7;
+const CLOCK: usize = 8;
+const BOLT: usize = 9;
+const SHIELD: usize = 10;
+const SKULL: usize = 11;
+const CROWN: usize = 12;
+const KEY: usize = 13;
+const FLAME: usize = 14;
+const SCROLL: usize = 15;
+const LOGO: usize = 16;
+const HEAD_STATUS: usize = 17;
+const HEAD_MINING: usize = 18;
+const HEAD_MAP: usize = 19;
+const HEAD_CHAT: usize = 20;
+const HEAD_NOTICES: usize = 21;
+const HEAD_QUESTS: usize = 22;
+const HEAD_STYLES: usize = 23;
+const HEAD_PANEL: usize = 24;
+/// The five body strips shared by every card (rows 1..=5 of the card).
+const BODY: [usize; 5] = [25, 26, 27, 28, 29];
+/// Space-font characters moving the cursor back 249 px: -(128+64+32+16+8+1).
+const BACK_249: &str = "\u{E007}\u{E006}\u{E005}\u{E004}\u{E003}\u{E000}";
+/// The core's negative-space font (`assets/soulshale-ui/font/space.json`).
+const SPACE_FONT: &str = "soulshale-ui:space";
+
+/// Negative space cancelling a card strip's 249 px advance, so the row's live text starts at
+/// the strip's left edge and draws on top of it.
+fn strip_back() -> UiText {
+    UiText::plain(BACK_249).font(SPACE_FONT)
+}
+
+/// 16×16 item textures put into the pack as item models (`<OWNER>:<name>`).
+const ITEM_FILES: [(&str, &[u8]); 34] = [
+    ("slot_bg", png!("items/slot_bg.png")),
+    ("slot_spacer", png!("items/slot_spacer.png")),
+    ("ornament", png!("items/ornament.png")),
+    ("tile_g", png!("items/tile_g.png")),
+    ("tile_a", png!("items/tile_a.png")),
+    ("tile_l", png!("items/tile_l.png")),
+    ("tile_e", png!("items/tile_e.png")),
+    ("tile_r", png!("items/tile_r.png")),
+    ("tile_y", png!("items/tile_y.png")),
+    ("btn_prev", png!("items/btn_prev.png")),
+    ("btn_next", png!("items/btn_next.png")),
+    ("btn_close", png!("items/btn_close.png")),
+    ("icon_info", png!("items/icon_info.png")),
+    ("sapphire", png!("items/sapphire.png")),
+    ("potion_health", png!("items/potion_health.png")),
+    ("gas_mask", png!("items/gas_mask.png")),
+    ("gold_pouch", png!("items/gold_pouch.png")),
+    ("alarm_bell", png!("items/alarm_bell.png")),
+    ("lucky_star", png!("items/lucky_star.png")),
+    ("miner_pick", png!("items/miner_pick.png")),
+    ("torch_bundle", png!("items/torch_bundle.png")),
+    ("ration", png!("items/ration.png")),
+    ("compass", png!("items/compass.png")),
+    ("lantern", png!("items/lantern.png")),
+    ("rope", png!("items/rope.png")),
+    ("map_scroll", png!("items/map_scroll.png")),
+    ("dynamite", png!("items/dynamite.png")),
+    ("iron_helmet", png!("items/iron_helmet.png")),
+    ("boots", png!("items/boots.png")),
+    ("gear", png!("items/gear.png")),
+    ("crystal", png!("items/crystal.png")),
+    ("flask", png!("items/flask.png")),
+    ("emerald", png!("items/emerald.png")),
+    ("idol", png!("items/idol.png")),
+];
+
+// ---------------------------------------------------------------------------------------------
+// HUD pages
+
 const PAGES: [&str; 9] = [
     "status", "mining", "map", "chat", "notices", "quests", "styles", "limits", "panel",
 ];
@@ -42,126 +186,262 @@ const STYLES: usize = 6;
 const LIMITS: usize = 7;
 const PANEL: usize = 8;
 
-const GEM_PNG: &[u8] = include_bytes!("../assets/gem.png");
-const HEART_PNG: &[u8] = include_bytes!("../assets/heart.png");
-const STAR_PNG: &[u8] = include_bytes!("../assets/star.png");
-const ALERT_PNG: &[u8] = include_bytes!("../assets/alert.png");
-const COIN_PNG: &[u8] = include_bytes!("../assets/coin.png");
-const GAS_PNG: &[u8] = include_bytes!("../assets/gas.png");
-const PANEL_PNG: &[u8] = include_bytes!("../assets/panel.png");
-
-/// The icons of the gallery font, in registration order: `(name, png, height)`.
-const ICONS: [(&str, &[u8], u32); 7] = [
-    ("gem", GEM_PNG, 8),
-    ("heart", HEART_PNG, 8),
-    ("star", STAR_PNG, 8),
-    ("alert", ALERT_PNG, 8),
-    ("coin", COIN_PNG, 8),
-    ("gas", GAS_PNG, 8),
-    // A 160×10 baked panel: background, border and the word PANEL in one glyph.
-    ("panel", PANEL_PNG, 10),
-];
-const GEM: usize = 0;
-const HEART: usize = 1;
-const STAR: usize = 2;
-const ALERT: usize = 3;
-const COIN: usize = 4;
-const GAS: usize = 5;
-const PANEL_ICON: usize = 6;
-
 struct CatalogItem {
     key: &'static str,
     name: &'static str,
-    item: &'static str,
     icon: usize,
     price: &'static str,
+    rarity: &'static str,
+    rarity_color: &'static str,
+    stat: &'static str,
+    stat_color: &'static str,
     note: &'static str,
 }
 
-/// Items of the paginated `/gallery menu` (two pages: 7 + 3).
-const CATALOG: [CatalogItem; 10] = [
+/// Items of the paginated `/gallery menu` (three pages of seven).
+const CATALOG: [CatalogItem; 21] = [
     CatalogItem {
-        key: "gem",
-        name: "Gem",
-        item: "minecraft:diamond",
-        icon: GEM,
+        key: "sapphire",
+        name: "Star sapphire",
+        icon: SAPPHIRE,
         price: "1 240 gold",
-        note: "A shiny demo item.",
+        rarity: "RARE",
+        rarity_color: AQUA,
+        stat: "+8% gem yield",
+        stat_color: GREEN,
+        note: "Cut in the deep kilns of shaft 3.",
     },
     CatalogItem {
-        key: "heal",
+        key: "potion_health",
         name: "Healing draught",
-        item: "minecraft:golden_apple",
         icon: HEART,
         price: "320 gold",
-        note: "Restores the demo health.",
+        rarity: "COMMON",
+        rarity_color: SOFT,
+        stat: "Restores 8 hearts",
+        stat_color: GREEN,
+        note: "Tastes faintly of sweet berries.",
     },
     CatalogItem {
-        key: "gas",
+        key: "gas_mask",
         name: "Gas mask",
-        item: "minecraft:iron_helmet",
         icon: GAS,
         price: "880 gold",
-        note: "For shaft 3.",
+        rarity: "UNCOMMON",
+        rarity_color: GREEN,
+        stat: "+40% gas resistance",
+        stat_color: GREEN,
+        note: "Required for the lower shafts.",
     },
     CatalogItem {
-        key: "coin",
+        key: "gold_pouch",
         name: "Gold pouch",
-        item: "minecraft:gold_nugget",
         icon: COIN,
         price: "120 gold",
+        rarity: "COMMON",
+        rarity_color: SOFT,
+        stat: "+50 carrying capacity",
+        stat_color: GREEN,
         note: "A small pile of coins.",
     },
     CatalogItem {
-        key: "alert",
+        key: "alarm_bell",
         name: "Alarm bell",
-        item: "minecraft:bell",
         icon: ALERT,
         price: "210 gold",
-        note: "Warns about collapses.",
+        rarity: "UNCOMMON",
+        rarity_color: GREEN,
+        stat: "Warns about collapses",
+        stat_color: GREEN,
+        note: "Rings when the ceiling moves.",
     },
     CatalogItem {
-        key: "star",
+        key: "lucky_star",
         name: "Lucky star",
-        item: "minecraft:nether_star",
         icon: STAR,
         price: "9 999 gold",
-        note: "Very rare.",
+        rarity: "EPIC",
+        rarity_color: VIOLET,
+        stat: "+1 luck on every roll",
+        stat_color: GOLD,
+        note: "Very rare. Nobody knows why.",
     },
     CatalogItem {
-        key: "pick",
+        key: "miner_pick",
         name: "Miner's pick",
-        item: "minecraft:iron_pickaxe",
-        icon: GEM,
+        icon: PICKAXE,
         price: "540 gold",
-        note: "For the deep mine.",
+        rarity: "UNCOMMON",
+        rarity_color: GREEN,
+        stat: "+25% mining speed",
+        stat_color: GREEN,
+        note: "Balanced for the deep mine.",
     },
     CatalogItem {
-        key: "torch",
+        key: "torch_bundle",
         name: "Torch bundle",
-        item: "minecraft:torch",
-        icon: ALERT,
+        icon: FLAME,
         price: "40 gold",
+        rarity: "COMMON",
+        rarity_color: SOFT,
+        stat: "Lights 24 blocks",
+        stat_color: GREEN,
         note: "Lights the tunnels.",
     },
     CatalogItem {
-        key: "bread",
+        key: "ration",
         name: "Field ration",
-        item: "minecraft:cooked_beef",
         icon: HEART,
         price: "60 gold",
+        rarity: "COMMON",
+        rarity_color: SOFT,
+        stat: "Restores 6 hunger",
+        stat_color: GREEN,
         note: "Keeps you going.",
     },
     CatalogItem {
         key: "compass",
         name: "Old compass",
-        item: "minecraft:compass",
-        icon: STAR,
+        icon: CLOCK,
         price: "150 gold",
-        note: "Points to the exit.",
+        rarity: "COMMON",
+        rarity_color: SOFT,
+        stat: "Points to the exit",
+        stat_color: GREEN,
+        note: "The needle still spins.",
+    },
+    CatalogItem {
+        key: "lantern",
+        name: "Storm lantern",
+        icon: STAR,
+        price: "180 gold",
+        rarity: "UNCOMMON",
+        rarity_color: GREEN,
+        stat: "Bright light · 32 blocks",
+        stat_color: GREEN,
+        note: "Burns through any storm.",
+    },
+    CatalogItem {
+        key: "rope",
+        name: "Rope coil",
+        icon: KEY,
+        price: "90 gold",
+        rarity: "COMMON",
+        rarity_color: SOFT,
+        stat: "Descend 32 blocks safely",
+        stat_color: GREEN,
+        note: "Twelve meters of good hemp.",
+    },
+    CatalogItem {
+        key: "map_scroll",
+        name: "Frontier map",
+        icon: SCROLL,
+        price: "260 gold",
+        rarity: "RARE",
+        rarity_color: AQUA,
+        stat: "Reveals sector 7G",
+        stat_color: GREEN,
+        note: "Hand-drawn. Mostly accurate.",
+    },
+    CatalogItem {
+        key: "dynamite",
+        name: "Dynamite",
+        icon: BOLT,
+        price: "450 gold",
+        rarity: "RARE",
+        rarity_color: AQUA,
+        stat: "Blast radius: 4 blocks",
+        stat_color: ORANGE,
+        note: "Handle with steady hands.",
+    },
+    CatalogItem {
+        key: "iron_helmet",
+        name: "Miner's helmet",
+        icon: SHIELD,
+        price: "460 gold",
+        rarity: "UNCOMMON",
+        rarity_color: GREEN,
+        stat: "+2 armor · built-in lamp",
+        stat_color: GREEN,
+        note: "The lamp is wired to your belt.",
+    },
+    CatalogItem {
+        key: "boots",
+        name: "Sturdy boots",
+        icon: BOLT,
+        price: "360 gold",
+        rarity: "UNCOMMON",
+        rarity_color: GREEN,
+        stat: "+15% move speed",
+        stat_color: GREEN,
+        note: "Broken in on a thousand shifts.",
+    },
+    CatalogItem {
+        key: "gear",
+        name: "Spare gears",
+        icon: KEY,
+        price: "140 gold",
+        rarity: "COMMON",
+        rarity_color: SOFT,
+        stat: "Repairs one tool",
+        stat_color: GREEN,
+        note: "Fits the lift winch.",
+    },
+    CatalogItem {
+        key: "crystal",
+        name: "Glow crystal",
+        icon: SAPPHIRE,
+        price: "720 gold",
+        rarity: "RARE",
+        rarity_color: AQUA,
+        stat: "Emits light · 12 blocks",
+        stat_color: GREEN,
+        note: "Hums when gas is near.",
+    },
+    CatalogItem {
+        key: "flask",
+        name: "Stamina flask",
+        icon: HEART,
+        price: "280 gold",
+        rarity: "UNCOMMON",
+        rarity_color: GREEN,
+        stat: "Restores 4 stamina",
+        stat_color: GREEN,
+        note: "Blue as a cold morning.",
+    },
+    CatalogItem {
+        key: "emerald",
+        name: "Emerald",
+        icon: GEM,
+        price: "2 400 gold",
+        rarity: "EPIC",
+        rarity_color: VIOLET,
+        stat: "+12% trade value",
+        stat_color: GREEN,
+        note: "The traders love these.",
+    },
+    CatalogItem {
+        key: "idol",
+        name: "Golden idol",
+        icon: CROWN,
+        price: "12 500 gold",
+        rarity: "LEGENDARY",
+        rarity_color: GOLD,
+        stat: "Quest item · chapter 3",
+        stat_color: GOLD,
+        note: "It watches you back.",
     },
 ];
 const SHOP_PER_PAGE: usize = 7;
+
+/// The 24-column map of the `/gallery map` HUD page: `#` wall, `.` floor, `P` player,
+/// `G` gas leak, `E` extraction point, `H` hostiles.
+const HUD_MAP: [&str; 4] = [
+    "########################",
+    "##....##.....###......##",
+    "##.##G##.####.##.HH##.##",
+    "##.##..P.##..E...##...##",
+];
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -173,7 +453,36 @@ fn icon_font() -> String {
 
 fn gem_image() -> &'static Image {
     static IMAGE: OnceLock<Image> = OnceLock::new();
-    IMAGE.get_or_init(|| Image::from_png(GEM_PNG).expect("embedded gem.png is a valid PNG"))
+    IMAGE.get_or_init(|| Image::from_png(png!("icons/gem.png")).expect("embedded gem.png is valid"))
+}
+
+/// Shortens `text` to at most `max` characters, ending with an ellipsis when cut.
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_owned()
+    } else {
+        let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+        out.push('…');
+        out
+    }
+}
+
+fn pad(text: &str, color: &str) -> UiText {
+    UiText::color(format!("  {text}"), color)
+}
+
+fn sep() -> UiText {
+    UiText::color(" · ", DIM)
+}
+
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    let t = t.clamp(0.0, 1.0);
+    Color(
+        (a.0 as f32 + (b.0 as f32 - a.0 as f32) * t).round() as u8,
+        (a.1 as f32 + (b.1 as f32 - a.1 as f32) * t).round() as u8,
+        (a.2 as f32 + (b.2 as f32 - a.2 as f32) * t).round() as u8,
+        255,
+    )
 }
 
 /// State of the map canvas demo.
@@ -218,160 +527,263 @@ impl State {
         if v.is_empty() { "—".to_owned() } else { v }
     }
 
+    /// The header strip glyph of a page's card, if the page has one (`limits` has none).
+    fn card_header(&self, page: usize) -> Option<usize> {
+        Some(match page {
+            STATUS => HEAD_STATUS,
+            MINING => HEAD_MINING,
+            MAP => HEAD_MAP,
+            CHAT => HEAD_CHAT,
+            NOTICES => HEAD_NOTICES,
+            QUESTS => HEAD_QUESTS,
+            STYLES => HEAD_STYLES,
+            PANEL => HEAD_PANEL,
+            _ => return None,
+        })
+    }
+
     // -----------------------------------------------------------------------------------------
     // HUD pages
 
-    fn status_line(&self, player: Uuid) -> UiText {
-        let state = self
-            .ui
-            .hud
-            .map(|h| h.pack_state(player).name())
-            .unwrap_or("none");
-        let enabled = self.ui.hud.is_some_and(|h| h.hud_enabled(player));
-        let page = self.page();
-        UiText::join([
-            UiText::color(
-                &format!(
-                    "pack: {state} · hud: {} · page {}/{} ",
-                    if enabled { "on" } else { "off" },
-                    page + 1,
-                    PAGES.len()
-                ),
-                "#808080",
-            ),
-            UiText::color("· /gallery next", "#55FFFF"),
-        ])
+    fn bar(&self, fill: f32, color: &str, width: usize) -> [UiText; 2] {
+        let filled = ((fill.clamp(0.0, 1.0) * width as f32).round() as usize).min(width);
+        [
+            UiText::color("█".repeat(filled), color),
+            UiText::color("░".repeat(width - filled), BAR_EMPTY),
+        ]
+    }
+
+    /// The map page rows: block glyphs tinted per cell kind, with bitmap icons for the points
+    /// of interest.
+    fn map_line(&self, row: &str) -> UiText {
+        let mut parts: Vec<UiText> = vec![pad("", WHITE)];
+        let mut run = String::new();
+        let mut run_color = "";
+        let flush = |run: &mut String, color: &mut &str, parts: &mut Vec<UiText>| {
+            if !run.is_empty() {
+                parts.push(UiText::color(std::mem::take(run), color));
+                *color = "";
+            }
+        };
+        for ch in row.chars() {
+            let (glyph, color, icon) = match ch {
+                '#' => ("█", "#4E69BE", None),
+                '.' => ("░", "#2A3D6C", None),
+                'P' => ("", "", Some(CROWN)),
+                'G' => ("", "", Some(GAS)),
+                'E' => ("", "", Some(GEM)),
+                'H' => ("", "", Some(SKULL)),
+                _ => (" ", "#2A3D6C", None),
+            };
+            if let Some(icon) = icon {
+                flush(&mut run, &mut run_color, &mut parts);
+                parts.push(self.icon(icon));
+                continue;
+            }
+            if color != run_color {
+                flush(&mut run, &mut run_color, &mut parts);
+                run_color = color;
+            }
+            run.push_str(glyph);
+        }
+        flush(&mut run, &mut run_color, &mut parts);
+        UiText::join(parts)
     }
 
     fn page_lines(&self, player: Uuid) -> Vec<UiText> {
         let page = self.page();
         let seconds = self.seconds.load(Ordering::Relaxed);
+        let mut out: Vec<UiText> = Vec::with_capacity(6);
         match page {
             MINING => {
                 let gas = 0.62 + (seconds % 10) as f32 * 0.02;
-                let gas_color = if gas > 0.75 { "#FF5555" } else { "#55FF55" };
-                let bar = |fill: f32, color: &str, width: usize| -> Vec<UiText> {
-                    let filled =
-                        ((fill.clamp(0.0, 1.0) * width as f32).round() as usize).min(width);
-                    vec![
-                        UiText::color("█".repeat(filled), color),
-                        UiText::color("░".repeat(width - filled), "#4A4A4A"),
-                    ]
+                let gas_color = if gas > 0.75 {
+                    RED
+                } else if gas > 0.68 {
+                    ORANGE
+                } else {
+                    GREEN
                 };
-                let mut gas_line = vec![self.icon(GAS), UiText::color(" Gas    ", "#A0A0A0")];
-                gas_line.extend(bar(gas, gas_color, 10));
-                gas_line.push(UiText::color(
-                    &format!(" {:>3}%", (gas * 100.0) as u32),
-                    "#FFFFFF",
-                ));
-                let mut hp_line = vec![self.icon(HEART), UiText::color(" HP     ", "#A0A0A0")];
-                hp_line.extend(bar(0.80, "#FF5555", 10));
-                hp_line.push(UiText::color("  80%", "#FFFFFF"));
-                vec![
-                    UiText::join(gas_line),
-                    UiText::join(hp_line),
+                let pct = (gas * 100.0).round() as u32;
+                let gas_bar = self.bar(gas, gas_color, 12);
+                let hp_bar = self.bar(0.80, RED, 12);
+                out.extend([
                     UiText::join([
+                        pad("", WHITE),
+                        self.icon(GAS),
+                        UiText::plain(" GAS   "),
+                        gas_bar[0].clone(),
+                        gas_bar[1].clone(),
+                        UiText::plain("  "),
+                        UiText::color(&format!("{pct}%"), WHITE).bold(),
+                    ]),
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(HEART),
+                        UiText::plain(" VITAL "),
+                        hp_bar[0].clone(),
+                        hp_bar[1].clone(),
+                        UiText::plain("  "),
+                        UiText::color("80%", WHITE).bold(),
+                    ]),
+                    UiText::join([
+                        pad("", WHITE),
                         self.icon(COIN),
-                        UiText::color(" Gold   ", "#A0A0A0"),
-                        UiText::color("1 240", "#FFD166"),
-                        UiText::color("  ·  ", "#808080"),
+                        UiText::color(" 1 240 gold", GOLD),
+                        sep(),
+                        self.icon(SAPPHIRE),
+                        UiText::color(" 12", AQUA),
+                        sep(),
                         self.icon(GEM),
-                        UiText::color(" 12", "#55FFFF"),
+                        UiText::color(" 3", AQUA),
                     ]),
                     UiText::join([
-                        UiText::color("Depth ", "#A0A0A0"),
-                        UiText::color(&format!("-{}", 58 + seconds % 5), "#FFFFFF"),
-                        UiText::color(" · gas rising in shaft 3", "#FFAA00"),
+                        pad("", WHITE),
+                        self.icon(PICKAXE),
+                        UiText::color(" Depth ", SOFT),
+                        UiText::color("-62", WHITE).bold(),
+                        sep(),
+                        self.icon(FLAME),
+                        UiText::color(" Torches ", SOFT),
+                        UiText::color("18", WHITE),
+                        sep(),
+                        self.icon(SHIELD),
+                        UiText::color(" 94%", GREEN),
                     ]),
-                ]
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(ALERT),
+                        UiText::plain(" "),
+                        UiText::color("Gas rising in shaft 3", ORANGE),
+                        sep(),
+                        UiText::color("evacuate!", SOFT),
+                    ]),
+                ]);
             }
             MAP => {
-                // A little ASCII mine map: every cell is one coloured block glyph.
-                let map = [
-                    "################",
-                    "#....#..G..#...#",
-                    "#.##.#.###.#.#.#",
-                    "#..P.#.....#..E#",
-                ];
-                map.iter()
-                    .map(|row| {
-                        UiText::join(row.chars().map(|c| {
-                            let color = match c {
-                                '#' => "#3A3A3A",
-                                '.' => "#8A8A8A",
-                                'P' => "#FFFFFF",
-                                'G' => "#55FF55",
-                                'E' => "#55FFFF",
-                                _ => "#FF5555",
-                            };
-                            UiText::color(&c.to_string(), color)
-                        }))
-                    })
-                    .collect()
+                for row in HUD_MAP {
+                    out.push(self.map_line(row));
+                }
+                out.push(UiText::join([
+                    pad("", WHITE),
+                    self.icon(CROWN),
+                    UiText::color(" You", WHITE),
+                    sep(),
+                    self.icon(GAS),
+                    UiText::color(" Gas leak", GREEN),
+                    sep(),
+                    self.icon(GEM),
+                    UiText::color(" Extraction", AQUA),
+                    sep(),
+                    self.icon(SKULL),
+                    UiText::color(" Hostiles", RED),
+                ]));
             }
             CHAT => {
-                let chat = |name: &str, color: &str, message: &str| {
+                let line = |icon: usize,
+                            name: &str,
+                            name_color: &str,
+                            time: &str,
+                            message: &str,
+                            message_color: &str| {
                     UiText::join([
-                        UiText::color(&format!("{name}: "), color),
-                        UiText::plain(message),
+                        pad("", WHITE),
+                        self.icon(icon),
+                        UiText::plain(" "),
+                        UiText::color(name, name_color).bold(),
+                        UiText::plain(" "),
+                        UiText::color(time, DIM),
+                        UiText::plain("  "),
+                        UiText::color(message, message_color),
                     ])
                 };
-                vec![
-                    chat("Alex", "#55FFFF", "who is down for the mine?"),
-                    chat("Steve", "#FFAA00", "me, at -40: there is a gas vein"),
-                    chat("Alex", "#55FFFF", "coming, drop the coordinates"),
-                    UiText::join([
-                        UiText::color("[Twitch] ", "#AA00FF"),
-                        UiText::color("streamer", "#FF55FF"),
-                        UiText::plain(": kekw"),
-                    ]),
-                ]
+                out.extend([
+                    line(
+                        CROWN,
+                        "Alex",
+                        AQUA,
+                        "12:04",
+                        "who is down for the mine?",
+                        WHITE,
+                    ),
+                    line(
+                        PICKAXE,
+                        "Steve",
+                        GOLD,
+                        "12:04",
+                        "at -40: there is a gas vein",
+                        WHITE,
+                    ),
+                    line(
+                        GAS,
+                        "Alex",
+                        AQUA,
+                        "12:05",
+                        "coming, drop the coordinates",
+                        WHITE,
+                    ),
+                    line(STAR, "Server", GOLD, "12:06", "Double ore: shaft 3", GOLD),
+                    line(BOLT, "Steve", GOLD, "12:06", "gg, that was close", WHITE),
+                ]);
             }
-            NOTICES => vec![
-                UiText::join([
-                    self.icon(ALERT),
-                    UiText::color(" Backup finished ", "#FFFFFF"),
-                    UiText::color("12:04", "#808080"),
-                ]),
-                UiText::join([
-                    self.icon(GEM),
-                    UiText::color(" You found a diamond!", "#55FFFF"),
-                ]),
-                UiText::join([
-                    self.icon(STAR),
-                    UiText::color(" New quest: The Deep Mine", "#FFD166"),
-                ]),
-                UiText::join([
-                    self.icon(GAS),
-                    UiText::color(" Gas rising in shaft 3", "#FFAA00"),
-                ]),
-            ],
-            QUESTS => vec![
-                UiText::join([
-                    self.icon(STAR),
-                    UiText::color(" Quests", "#FFD166").bold(),
-                    UiText::color(" · chapter 2", "#808080"),
-                ]),
-                UiText::join([
-                    UiText::color("[x] ", "#55FF55"),
-                    UiText::plain("Find a diamond vein"),
-                    UiText::color(" 1/1", "#808080"),
-                ]),
-                UiText::join([
-                    UiText::color("[ ] ", "#FFAA00"),
-                    UiText::plain("The Deep Mine"),
-                    UiText::color(" 0/5", "#808080"),
-                ]),
-                UiText::join([
-                    UiText::color("[ ] ", "#FFAA00"),
-                    UiText::plain("Reach depth -64"),
-                    UiText::color(" 0/1", "#808080"),
-                ]),
-            ],
+            NOTICES => {
+                let notice = |icon: usize, text: &str, color: &str, tail: &str| {
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(icon),
+                        UiText::plain(" "),
+                        UiText::color(text, color),
+                        sep(),
+                        UiText::color(tail, DIM),
+                    ])
+                };
+                out.extend([
+                    notice(SHIELD, "Backup complete", WHITE, "12:04"),
+                    notice(SAPPHIRE, "You found a star sapphire!", AQUA, "+1"),
+                    notice(SCROLL, "New contract: The Deep Mine", GOLD, "0/5"),
+                    notice(GAS, "Gas rising in shaft 3", ORANGE, "evacuate"),
+                    notice(STAR, "Double XP weekend is live", VIOLET, "48h"),
+                ]);
+            }
+            QUESTS => {
+                let quest = |icon: usize,
+                             label: &str,
+                             fill: f32,
+                             color: &str,
+                             count: &str,
+                             count_color: &str| {
+                    let bar = self.bar(fill, color, 12);
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(icon),
+                        UiText::color(label, WHITE),
+                        bar[0].clone(),
+                        bar[1].clone(),
+                        UiText::plain(" "),
+                        UiText::color(count, count_color).bold(),
+                    ])
+                };
+                out.extend([
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(SCROLL),
+                        UiText::plain(" "),
+                        UiText::color("Chapter 2", GOLD).bold(),
+                        UiText::color(" · The Deep Mine", SOFT),
+                        sep(),
+                        UiText::color("2/5", WHITE).bold(),
+                        UiText::color(" done", DIM),
+                    ]),
+                    quest(CROWN, " Diamond vein  ", 1.0, GREEN, "1/1", GREEN),
+                    quest(PICKAXE, " Depth -64    ", 4.0 / 6.0, ORANGE, "4/6", ORANGE),
+                    quest(GAS, " Seal gas leaks  ", 2.0 / 5.0, ORANGE, "2/5", ORANGE),
+                    quest(STAR, " Shaft warden   ", 0.0, RED, "0/1", SOFT),
+                ]);
+            }
             STYLES => {
                 const RAINBOW: [u32; 6] =
                     [0xFF5555, 0xFFAA00, 0xFFFF55, 0x55FF55, 0x55FFFF, 0xAA55FF];
-                let text = "RAINBOW GRADIENT";
+                let text = "RAINBOW GRADIENT SPECTRUM";
                 let chars: Vec<char> = text.chars().collect();
                 let last = RAINBOW.len() as f32 - 1.0;
                 let span = (chars.len().saturating_sub(1)).max(1) as f32;
@@ -389,71 +801,115 @@ impl State {
                         &format!("#{:02X}{:02X}{:02X}", mix(16), mix(8), mix(0)),
                     )
                 }));
-                vec![
+                out.extend([
                     UiText::join([
-                        UiText::plain("normal "),
-                        UiText::plain("bold ").bold(),
-                        UiText::plain("italic ").italic(),
-                        UiText::plain("underlined ").underlined(),
-                        UiText::plain("struck").strikethrough(),
+                        pad("normal ", SOFT),
+                        UiText::color("bold ", WHITE).bold(),
+                        UiText::color("italic ", WHITE).italic(),
+                        UiText::color("underlined ", WHITE).underlined(),
+                        UiText::color("struck", WHITE).strikethrough(),
                     ]),
                     UiText::join([
-                        UiText::color("red ", "#FF5555"),
-                        UiText::color("gold ", "#FFAA00"),
-                        UiText::color("green ", "#55FF55"),
-                        UiText::color("aqua ", "#55FFFF"),
-                        UiText::color("blue", "#5555FF"),
+                        pad("", WHITE),
+                        UiText::color("red ", RED),
+                        UiText::color("gold ", GOLD),
+                        UiText::color("green ", GREEN),
+                        UiText::color("aqua ", AQUA),
+                        UiText::color("blue ", BLUE),
+                        UiText::color("violet", VIOLET),
                     ]),
-                    gradient,
+                    UiText::join([pad("", WHITE), gradient]),
                     UiText::join([
-                        UiText::color("custom font: ", "#A0A0A0"),
+                        pad("", WHITE),
+                        self.icon(GEM),
+                        self.icon(HEART),
                         self.icon(STAR),
-                        UiText::color(" · hex #12AB34", "#12AB34"),
+                        self.icon(ALERT),
+                        self.icon(COIN),
+                        self.icon(GAS),
+                        self.icon(PICKAXE),
+                        self.icon(CLOCK),
+                        UiText::color(" icon font 10 px", SOFT),
                     ]),
-                ]
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(BOLT),
+                        UiText::color(" hex ", SOFT),
+                        UiText::color("#12AB34", "#12AB34"),
+                        sep(),
+                        UiText::color("custom bitmap font", SOFT),
+                        sep(),
+                        UiText::color("icon ", SOFT),
+                        self.icon(STAR),
+                    ]),
+                ]);
             }
             LIMITS => {
                 // More lines than fit: wrapping, wide glyphs, an empty line, then the cut.
-                let mut out = Vec::new();
                 for i in 1..=18u32 {
                     let row = match i {
                         9 => UiText::join([
-                            UiText::color(&format!("{i:02} "), "#808080"),
-                            UiText::color("wide glyphs: ", "#A0A0A0"),
+                            UiText::color(&format!("{i:02} "), DIM),
+                            UiText::color("wide glyphs: ", SOFT),
                             UiText::plain("你好世界 日本語"),
                         ]),
                         12 => UiText::join([]),
                         i if i % 6 == 0 => UiText::join([
-                            UiText::color(&format!("{i:02} "), "#808080"),
+                            UiText::color(&format!("{i:02} "), DIM),
                             UiText::color(
                                 "a long line that has to wrap at the configured width because it holds many words and none of them are short",
-                                "#FFFFFF",
+                                WHITE,
                             ),
                         ]),
                         _ => UiText::join([
-                            UiText::color(&format!("{i:02} "), "#808080"),
-                            UiText::color("short line", "#A0A0A0"),
+                            UiText::color(&format!("{i:02} "), DIM),
+                            UiText::color("short line", SOFT),
                         ]),
                     };
                     out.push(row);
                 }
-                out
             }
-            PANEL => vec![
-                // One baked 160×10 PNG glyph: background, border and the word PANEL.
-                self.icon(PANEL_ICON),
-                UiText::color("one PNG glyph: background + frame + baked text", "#A0A0A0"),
-                UiText::color(
-                    "the HUD cannot draw a real background behind live text",
-                    "#808080",
-                ),
-                UiText::join([
-                    UiText::color("input: ", "#808080"),
-                    UiText::color(&self.last_input(), "#FFFFFF"),
-                    UiText::color(" · dialog: ", "#808080"),
-                    UiText::color(&self.last_dialog(), "#FFFFFF"),
-                ]),
-            ],
+            PANEL => {
+                out.extend([
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(GEM),
+                        UiText::color(" Six ", SOFT),
+                        UiText::color("250x10", GOLD),
+                        UiText::color(" strips = one ", SOFT),
+                        UiText::color("250x60", GOLD),
+                        UiText::color(" card", SOFT),
+                    ]),
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(HEART),
+                        UiText::color(" Ascent 7; -249 px space; live text on top", SOFT),
+                    ]),
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(CLOCK),
+                        UiText::color(" Last input: ", SOFT),
+                        UiText::color(&clip(&self.last_input(), 20), WHITE).bold(),
+                    ]),
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(SCROLL),
+                        UiText::color(" Last dialog: ", SOFT),
+                        UiText::color(&clip(&self.last_dialog(), 20), WHITE).bold(),
+                    ]),
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(BOLT),
+                        UiText::color(" /gallery canvas", AQUA),
+                        sep(),
+                        UiText::color("dialog", AQUA),
+                        sep(),
+                        UiText::color("input", AQUA),
+                        sep(),
+                        UiText::color("fx", AQUA),
+                    ]),
+                ]);
+            }
             _ => {
                 // STATUS
                 let state = self
@@ -463,35 +919,86 @@ impl State {
                     .unwrap_or("none");
                 let loaded = state == "loaded";
                 let hud_on = self.ui.hud.is_some_and(|h| h.hud_enabled(player));
-                vec![
+                let fx_on = self.fx_on.load(Ordering::Relaxed);
+                let (revision, kib) = self
+                    .ui
+                    .pack
+                    .and_then(|p| p.info().ok())
+                    .map_or((0, 0), |info| (info.revision, info.bytes.div_ceil(1024)));
+                let uptime = {
+                    let m = seconds / 60;
+                    format!("{:02}:{:02}", m % 100, seconds % 60)
+                };
+                out.extend([
                     UiText::join([
-                        self.icon(STAR),
-                        UiText::color(" UI Gallery", "#FFD166").bold(),
-                        UiText::color(" · HUD demo", "#A0A0A0"),
+                        pad("", WHITE),
+                        self.icon(CROWN),
+                        UiText::plain(" "),
+                        UiText::color("UI Core 0.7.0", GOLD).bold(),
+                        sep(),
+                        UiText::color(concat!("gallery ", env!("CARGO_PKG_VERSION")), SOFT),
                     ]),
                     UiText::join([
-                        UiText::color("pack: ", "#A0A0A0"),
-                        UiText::color(state, if loaded { "#55FF55" } else { "#FFAA00" }),
-                        UiText::color(" · hud: ", "#A0A0A0"),
-                        UiText::color(if hud_on { "on" } else { "off" }, "#FFFFFF"),
+                        pad("", WHITE),
+                        self.icon(SHIELD),
+                        UiText::color(" Pack ", SOFT),
+                        UiText::color(state, if loaded { GREEN } else { ORANGE }).bold(),
+                        sep(),
+                        UiText::color("HUD ", SOFT),
+                        UiText::color(if hud_on { "ON" } else { "OFF" }, WHITE).bold(),
+                        sep(),
+                        UiText::color("widgets 2", SOFT),
                     ]),
                     UiText::join([
-                        UiText::color("page ", "#808080"),
-                        UiText::color(&format!("{}/{}", page + 1, PAGES.len()), "#FFFFFF"),
-                        UiText::color(&format!(" · {}", PAGES[page]), "#55FFFF"),
-                        UiText::color(" · /gallery next", "#808080"),
+                        pad("", WHITE),
+                        self.icon(SCROLL),
+                        UiText::color(" Page ", SOFT),
+                        UiText::color(&format!("{}/{}", page + 1, PAGES.len()), WHITE).bold(),
+                        UiText::plain(" "),
+                        UiText::color(PAGES[page], AQUA),
+                        sep(),
+                        UiText::color(&format!("icons {}", ICONS.len()), SOFT),
+                        sep(),
+                        UiText::color("fx ", SOFT),
+                        UiText::color(if fx_on { "on" } else { "off" }, WHITE),
                     ]),
                     UiText::join([
-                        UiText::color("widgets: ", "#808080"),
-                        UiText::color("3", "#FFFFFF"),
-                        UiText::color(" · icons: ", "#808080"),
-                        UiText::color(&format!("{}", ICONS.len()), "#FFFFFF"),
-                        UiText::color(" · time: ", "#808080"),
-                        UiText::color(&format!("{seconds}s"), "#FFFFFF"),
+                        pad("", WHITE),
+                        self.icon(CLOCK),
+                        UiText::color(" Uptime ", SOFT),
+                        UiText::color(&uptime, WHITE),
+                        sep(),
+                        UiText::color(&format!("pack {kib} KiB"), SOFT),
+                        sep(),
+                        UiText::color(&format!("rev {revision}"), SOFT),
                     ]),
-                ]
+                    UiText::join([
+                        pad("", WHITE),
+                        self.icon(BOLT),
+                        UiText::color(" /gallery menu", AQUA),
+                        sep(),
+                        UiText::color("/gallery fx", AQUA),
+                        sep(),
+                        UiText::color("/gallery next", AQUA),
+                    ]),
+                ]);
             }
         }
+        let Some(head) = self.card_header(page) else {
+            return out;
+        };
+        // Row 0 is the header strip; rows 1..=5 are the shared body strips with the live text
+        // joined after 249 px of negative space, so the text renders on top of the strip.
+        let mut rows = Vec::with_capacity(6);
+        rows.push(UiText::join([self.icon(head), strip_back()]));
+        for (i, line) in out.into_iter().enumerate() {
+            rows.push(UiText::join([
+                self.icon(BODY[i % BODY.len()]),
+                strip_back(),
+                line,
+            ]));
+        }
+        rows
     }
 
     fn main_widget(&self, player: Uuid) -> Widget {
@@ -501,13 +1008,6 @@ impl State {
             widget = widget.max_rows(16);
         }
         widget.lines(self.page_lines(player))
-    }
-
-    fn status_widget(&self, player: Uuid) -> Widget {
-        Widget::new()
-            .priority(-10)
-            .fallback(Fallback::None)
-            .line(self.status_line(player))
     }
 
     fn blink_widget(&self) -> Widget {
@@ -523,17 +1023,15 @@ impl State {
             return;
         };
         let main = self.main_widget(player);
-        let status = self.status_widget(player);
         let blink = self.blink_widget();
         let show = |r: soulshale_ui_sdk::Result<bool>| match r {
             Ok(_) => "ok".to_owned(),
             Err(e) => format!("failed ({e})"),
         };
         let a = show(hud.set_widget(player, OWNER, "main", &main));
-        let b = show(hud.set_widget(player, OWNER, "status", &status));
         let c = show(hud.set_widget(player, OWNER, "blink", &blink));
         soulshale_plugin::info!(
-            "gallery: join {}: main {a}, status {b}, blink {c}",
+            "gallery: join {}: main {a}, blink {c}",
             soulshale_ui_sdk::uuid_to_string(player),
         );
         if self.fx_on.load(Ordering::Relaxed) {
@@ -580,12 +1078,8 @@ impl State {
             let uuid = player.uuid();
             if let Some(hud) = self.ui.hud {
                 let main = self.main_widget(uuid);
-                let status = self.status_widget(uuid);
                 if let Err(e) = hud.set_widget(uuid, OWNER, "main", &main) {
                     soulshale_plugin::debug!("gallery: refresh main: {e}");
-                }
-                if let Err(e) = hud.set_widget(uuid, OWNER, "status", &status) {
-                    soulshale_plugin::debug!("gallery: refresh status: {e}");
                 }
                 if flip {
                     let _ = hud.set_visible(uuid, OWNER, "blink", show_blink);
@@ -617,45 +1111,87 @@ impl State {
             return;
         };
         let seconds = self.seconds.load(Ordering::Relaxed);
-        let name = Player::new(player)
-            .name()
-            .unwrap_or_else(|_| "?".to_owned());
+        let page = self.page();
+        let gas = 0.62 + (seconds % 10) as f32 * 0.02;
+        let gas_color = if gas > 0.75 {
+            RED
+        } else if gas > 0.68 {
+            ORANGE
+        } else {
+            GREEN
+        };
+        let gas_bar = self.bar(gas, gas_color, 6);
+        let uptime = format!("{:02}:{:02}", (seconds / 60) % 100, seconds % 60);
+        let label = |text: &str| UiText::color(format!("{text:<8}"), SOFT);
+        let sep_long = UiText::join([UiText::color("──────", GOLD), UiText::color("──────", AQUA)]);
+        let sep_short = UiText::join([UiText::color("────", GOLD), UiText::color("────", AQUA)]);
         let sidebar = Sidebar::new(UiText::join([
             self.icon(STAR),
-            UiText::color(" UI Gallery", "#FFD166").bold(),
+            UiText::color(" SOULSHALE UI", GOLD).bold(),
         ]))
-        .line(UiText::color("soulshale-ui-fx sidebar", "#808080"))
+        .line(sep_long)
         .line(UiText::join([
-            UiText::color("Player: ", "#A0A0A0"),
-            UiText::color(&name, "#FFFFFF"),
-        ]))
-        .line(UiText::join([
-            UiText::color("HUD page: ", "#A0A0A0"),
-            UiText::color(
-                &format!("{}/{} {}", self.page() + 1, PAGES.len(), PAGES[self.page()]),
-                "#55FFFF",
-            ),
+            self.icon(CROWN),
+            UiText::plain(" "),
+            label("Rank"),
+            UiText::color("Operator", GOLD).bold(),
         ]))
         .line(UiText::join([
-            UiText::color("Time: ", "#A0A0A0"),
-            UiText::color(&format!("{seconds}s"), "#FFFFFF"),
+            self.icon(CLOCK),
+            UiText::plain(" "),
+            label("Uptime"),
+            UiText::color(&uptime, WHITE),
         ]))
-        .line(UiText::color(
-            "This is the right side of the screen",
-            "#55FF55",
-        ))
-        .line(UiText::color("/gallery fx to stop", "#808080"));
+        .line(UiText::join([
+            self.icon(SCROLL),
+            UiText::plain(" "),
+            label("Page"),
+            UiText::color(&format!("{}/{} ", page + 1, PAGES.len()), AQUA),
+            UiText::color(PAGES[page], WHITE),
+        ]))
+        .line(UiText::join([
+            self.icon(GAS),
+            UiText::plain(" "),
+            label("Gas"),
+            gas_bar[0].clone(),
+            gas_bar[1].clone(),
+            UiText::plain(" "),
+            UiText::color(&format!("{:>3}%", (gas * 100.0).round() as u32), gas_color),
+        ]))
+        .line(UiText::join([
+            self.icon(GEM),
+            UiText::plain(" "),
+            label("Gold"),
+            UiText::color("1 240", GOLD),
+        ]))
+        .line(UiText::join([
+            self.icon(HEART),
+            UiText::plain(" "),
+            label("Vitals"),
+            UiText::color("80%", RED),
+        ]))
+        .line(sep_short)
+        .line(UiText::join([
+            self.icon(BOLT),
+            UiText::color(" play.soulshale.dev", AQUA).bold(),
+        ]))
+        .line(UiText::join([
+            self.icon(KEY),
+            UiText::color(" /gallery fx to stop", DIM),
+        ]));
         if let Err(e) = fx.sidebar(player, OWNER, &sidebar) {
             soulshale_plugin::debug!("gallery: sidebar: {e}");
         }
         let tab = Tab::new()
             .header(UiText::join([
                 self.icon(STAR),
-                UiText::color(" UI Gallery", "#FFD166").bold(),
+                UiText::color(" SOULSHALE UI", GOLD).bold(),
+                UiText::color(" · ", DIM),
+                UiText::color("UI Gallery", WHITE),
             ]))
             .footer(UiText::color(
-                &format!("fx demo · {seconds}s · sidebar + tab list via soulshale-ui-fx"),
-                "#808080",
+                &format!("fx demo · {seconds}s · title + action bar + sidebar + tab list"),
+                DIM,
             ));
         if let Err(e) = fx.tab(player, OWNER, &tab) {
             soulshale_plugin::debug!("gallery: tab: {e}");
@@ -666,39 +1202,33 @@ impl State {
         let Some(fx) = self.ui.fx else {
             return;
         };
-        let title = Title::new(UiText::color("UI Gallery FX", "#FFD166").bold())
-            .subtitle(UiText::color(
-                "title + subtitle through soulshale-ui-fx",
-                "#FFFFFF",
-            ))
-            .timing(5, 40, 10);
+        let title = Title::new(self.icon(LOGO))
+            .subtitle(UiText::join([
+                self.icon(GEM),
+                UiText::color(" MENUS", GOLD).bold(),
+                UiText::color(" · ", DIM),
+                self.icon(HEART),
+                UiText::color(" HUD", GREEN).bold(),
+                UiText::color(" · ", DIM),
+                self.icon(BOLT),
+                UiText::color(" MAPS", VIOLET).bold(),
+            ]))
+            .timing(5, 60, 10);
         let _ = fx.title(player, OWNER, &title);
-        let toast = Toast::new(UiText::color("Toast!", "#55FF55").bold())
-            .subtitle(UiText::color("a title with a sound", "#A0A0A0"))
-            .sound("minecraft:entity.player.levelup");
-        let _ = fx.toast(player, OWNER, &toast);
-        let bar = ActionBar::new(UiText::color(
-            "Action bar with a 60-tick TTL and priority 5",
-            "#55FFFF",
-        ))
-        .priority(5)
-        .ttl_ticks(60);
-        let _ = fx.actionbar(player, OWNER, &bar);
         let _ = fx.sound(
             player,
             OWNER,
-            &Sound::new("minecraft:entity.experience_orb.pickup")
-                .source("ui")
-                .pitch(1.3),
+            &Sound::new("minecraft:ui.toast.challenge_complete").source("ui"),
         );
-        let _ = fx.particle(
-            player,
-            OWNER,
-            &Particle::new("minecraft:happy_villager")
-                .count(8)
-                .spread(0.4, 0.4, 0.4)
-                .speed(0.05),
-        );
+        let bar = ActionBar::new(UiText::join([
+            self.icon(BOLT),
+            UiText::color(" Action bar", AQUA).bold(),
+            UiText::color(" · 60 ticks · priority 5 · ", SOFT),
+            UiText::color("/gallery fx", WHITE),
+        ]))
+        .priority(5)
+        .ttl_ticks(60);
+        let _ = fx.actionbar(player, OWNER, &bar);
     }
 
     fn set_fx(&self, on: bool) {
@@ -723,76 +1253,127 @@ impl State {
     fn shop_spec(&self, page: usize, selected: Option<&str>) -> MenuSpec {
         let pages = CATALOG.len().div_ceil(SHOP_PER_PAGE);
         let page = page.min(pages - 1);
+        let model = |name: &str| format!("{OWNER}:{name}");
+        let tile = |slot: u32, name: &str| {
+            MenuSlot::new(slot, "minecraft:paper")
+                .item_model(model(name))
+                .name(UiText::plain(" "))
+        };
         let mut special: Vec<MenuSlot> = Vec::new();
-        let start = page * SHOP_PER_PAGE;
-        for (i, item) in CATALOG.iter().skip(start).take(SHOP_PER_PAGE).enumerate() {
-            let mut slot = MenuSlot::new(10 + i as u32, item.item)
-                .name(UiText::join([
-                    self.icon(item.icon),
-                    UiText::plain(" "),
-                    UiText::color(item.name, "#FFD166").bold(),
-                ]))
-                .lore([
-                    UiText::color(item.price, "#FFAA00"),
-                    UiText::color(item.note, "#A0A0A0"),
-                ])
-                .button(format!("item:{}", item.key));
-            if selected == Some(item.key) {
-                slot = slot.glint(true);
-            }
-            special.push(slot);
+
+        // Header row: an ornament, the word GALLERY one tile per letter, and the close button.
+        special.push(tile(0, "ornament"));
+        for (i, letter) in ["g", "a", "l", "l", "e", "r", "y"].into_iter().enumerate() {
+            special.push(tile(1 + i as u32, &format!("tile_{letter}")));
         }
         special.push(
-            MenuSlot::new(4, "minecraft:barrier")
-                .name(UiText::color("Close", "#FF5555"))
+            MenuSlot::new(8, "minecraft:paper")
+                .item_model(model("btn_close"))
+                .name(UiText::color("Close", RED).bold())
+                .lore([UiText::color("Close the Gallery Shop", DIM)])
                 .button("close"),
         );
+
+        // Three rows of seven items, framed by ornament tiles on the left and right.
+        for row in 0..3u32 {
+            let base = 9 + row * 9;
+            special.push(tile(base, "ornament"));
+            special.push(tile(base + 8, "ornament"));
+            for col in 0..7u32 {
+                let slot = base + 1 + col;
+                let index = page * SHOP_PER_PAGE + (row * 7 + col) as usize;
+                let Some(item) = CATALOG.get(index) else {
+                    special.push(tile(slot, "slot_bg"));
+                    continue;
+                };
+                let mut lore = vec![
+                    UiText::join([
+                        UiText::color(item.price, GOLD),
+                        UiText::color(" · ", DIM),
+                        UiText::color(item.rarity, item.rarity_color),
+                    ]),
+                    UiText::color(item.stat, item.stat_color),
+                    UiText::color(item.note, DIM),
+                ];
+                if selected == Some(item.key) {
+                    lore.push(UiText::color("Selected · click to inspect", GREEN));
+                }
+                let mut entry = MenuSlot::new(slot, "minecraft:paper")
+                    .item_model(model(item.key))
+                    .name(UiText::join([
+                        self.icon(item.icon),
+                        UiText::plain(" "),
+                        UiText::color(item.name, item.rarity_color).bold(),
+                    ]))
+                    .lore(lore)
+                    .button(format!("item:{}", item.key));
+                if selected == Some(item.key) {
+                    entry = entry.glint(true);
+                }
+                special.push(entry);
+            }
+        }
+
+        // A quiet spacer row, then the footer: previous page, info, next page.
+        special.push(tile(36, "ornament"));
+        for slot in 37..44u32 {
+            special.push(tile(slot, "slot_spacer"));
+        }
+        special.push(tile(44, "ornament"));
+        special.push(tile(45, "ornament"));
         special.push(
-            MenuSlot::new(18, "minecraft:arrow")
-                .name(UiText::color("Previous page", "#55FFFF"))
+            MenuSlot::new(46, "minecraft:paper")
+                .item_model(model("btn_prev"))
+                .name(UiText::color("Previous page", AQUA).bold())
+                .lore([UiText::color(
+                    &format!("Page {} of {pages}", (page + pages - 1) % pages + 1),
+                    DIM,
+                )])
                 .button("prev"),
         );
-        special.push(
-            MenuSlot::new(26, "minecraft:arrow")
-                .name(UiText::color("Next page", "#55FFFF"))
-                .button("next"),
-        );
-        let mut info = MenuSlot::new(22, "minecraft:paper")
-            .name(UiText::color("Gallery Shop", "#55FFFF").bold())
+        special.push(tile(47, "slot_spacer"));
+        special.push(tile(48, "slot_spacer"));
+        let mut info = MenuSlot::new(49, "minecraft:paper")
+            .item_model(model("icon_info"))
+            .name(UiText::join([
+                self.icon(GEM),
+                UiText::color(" Gallery Shop", GOLD).bold(),
+            ]))
             .lore([
-                UiText::color(&format!("Page {}/{}", page + 1, pages), "#FFFFFF"),
-                UiText::color("Click an item to select it", "#A0A0A0"),
-                UiText::color("Prev / Next change the page", "#A0A0A0"),
+                UiText::color(&format!("Page {}/{}", page + 1, pages), WHITE),
+                UiText::color("Click an item to select it", SOFT),
+                UiText::color("Prev / Next turn the page", SOFT),
             ]);
         if let Some(key) = selected
             && let Some(item) = CATALOG.iter().find(|i| i.key == key)
         {
-            info = info.button("item:selected").lore([UiText::color(
-                &format!("Selected: {}", item.name),
-                "#55FF55",
-            )]);
+            info = info.lore([UiText::color(&format!("Selected: {}", item.name), GREEN)]);
         }
         special.push(info);
+        special.push(tile(50, "slot_spacer"));
+        special.push(tile(51, "slot_spacer"));
+        special.push(
+            MenuSlot::new(52, "minecraft:paper")
+                .item_model(model("btn_next"))
+                .name(UiText::color("Next page", AQUA).bold())
+                .lore([UiText::color(
+                    &format!("Page {} of {pages}", (page + 1) % pages + 1),
+                    DIM,
+                )])
+                .button("next"),
+        );
+        special.push(tile(53, "ornament"));
 
-        let used: BTreeSet<u32> = special.iter().map(|s| s.slot).collect();
-        let mut all: Vec<MenuSlot> = Vec::new();
-        for slot in 0..27u32 {
-            if !used.contains(&slot) {
-                all.push(
-                    MenuSlot::new(slot, "minecraft:gray_stained_glass_pane")
-                        .name(UiText::plain(" ")),
-                );
-            }
-        }
-        all.extend(special);
         MenuSpec::new("shop")
             .title(UiText::join([
                 self.icon(GEM),
-                UiText::color(&format!(" Gallery Shop {}/{}", page + 1, pages), "#FFD166").bold(),
+                UiText::color(" Gallery Shop", GOLD).bold(),
+                UiText::color(" · ", DIM),
+                UiText::color(&format!("page {}/{}", page + 1, pages), AQUA),
             ]))
             .context(format!("page={page};selected={}", selected.unwrap_or("")))
-            .layout("generic_9x3")
-            .slots(all)
+            .layout("generic_9x6")
+            .slots(special)
     }
 
     fn shop_update(&self, player: Uuid, session: Session, page: usize, selected: Option<&str>) {
@@ -861,7 +1442,8 @@ impl State {
                     let toast = Toast::new(UiText::join([
                         self.icon(item.icon),
                         UiText::plain(" "),
-                        UiText::color(item.name, "#FFD166").bold(),
+                        UiText::color(item.name, item.rarity_color).bold(),
+                        UiText::color(" selected", GREEN),
                     ]))
                     .style(ToastStyle::ActionBar)
                     .sound("minecraft:ui.button.click")
@@ -883,7 +1465,7 @@ impl State {
                             "slot {} · {} · mouse {}",
                             click.slot, click.click, click.mouse
                         ),
-                        "#A0A0A0",
+                        SOFT,
                     ))
                     .style(ToastStyle::ActionBar)
                     .sound("")
@@ -912,7 +1494,7 @@ impl State {
         {
             let toast = Toast::new(UiText::color(
                 &format!("Menu closed ({})", close.reason),
-                "#A0A0A0",
+                SOFT,
             ))
             .style(ToastStyle::ActionBar)
             .sound("minecraft:ui.button.click")
@@ -935,14 +1517,14 @@ impl State {
         let _ = Player::new(submit.player)
             .send(Text::plain(format!("UI Gallery input: {}", submit.value)));
         if let Some(fx) = self.ui.fx {
-            let toast = Toast::new(UiText::color("Input received", "#55FF55").bold())
+            let toast = Toast::new(UiText::color("Input received", GREEN).bold())
                 .subtitle(UiText::color(
                     if submit.value.is_empty() {
                         "(empty)"
                     } else {
                         &submit.value
                     },
-                    "#FFFFFF",
+                    WHITE,
                 ))
                 .sound("minecraft:entity.player.levelup");
             let _ = fx.toast(submit.player, OWNER, &toast);
@@ -952,34 +1534,44 @@ impl State {
     fn announce_dialog(&self) -> DialogSpec {
         DialogSpec::new("announce")
             .title(UiText::join([
-                self.icon(STAR),
-                UiText::color(" Broadcast", "#FFD166").bold(),
+                self.icon(SCROLL),
+                UiText::color(" Broadcast", GOLD).bold(),
             ]))
             .context("announce-demo")
             .line(UiText::color(
                 "Compose a short announcement. The button sends every input back in one dialog_action event.",
-                "#A0A0A0",
+                SOFT,
             ))
-            .text_input("title", UiText::color("Title", "#FFFFFF"), "Server event", Some(32))
-            .bool_input("loud", UiText::color("Bold title", "#FFFFFF"), true)
+            .text_input(
+                "title",
+                UiText::color("Title", WHITE),
+                "Server event",
+                Some(32),
+            )
+            .bool_input("loud", UiText::color("Bold title", WHITE), true)
             .option_input(
                 "color",
-                UiText::color("Color", "#FFFFFF"),
-                &[("gold", "Gold"), ("aqua", "Aqua"), ("green", "Green"), ("red", "Red")],
+                UiText::color("Color", WHITE),
+                &[
+                    ("gold", "Gold"),
+                    ("aqua", "Aqua"),
+                    ("green", "Green"),
+                    ("red", "Red"),
+                ],
                 Some("gold"),
             )
             .number_input(
                 "seconds",
-                UiText::color("Show for (seconds)", "#FFFFFF"),
+                UiText::color("Show for (seconds)", WHITE),
                 1.0,
                 30.0,
                 Some(1.0),
                 Some(5.0),
             )
             .actions([
-                DialogButton::new("apply", UiText::color("Apply", "#55FF55"))
+                DialogButton::new("apply", UiText::color("Apply", GREEN))
                     .tooltip(UiText::plain("Show the announcement as a toast")),
-                DialogButton::new("cancel", UiText::color("Cancel", "#FF5555")),
+                DialogButton::new("cancel", UiText::color("Cancel", RED)),
             ])
             .can_close_with_escape(true)
             .after_action(AfterAction::Close)
@@ -988,15 +1580,15 @@ impl State {
     fn confirm_dialog(&self) -> DialogSpec {
         DialogSpec::new("confirm")
             .dialog_type(DialogType::Confirmation)
-            .title(UiText::color("Clear demo state?", "#FFD166").bold())
+            .title(UiText::color("Clear demo state?", GOLD).bold())
             .context("confirm-demo")
             .line(UiText::color(
                 "Resets the stored last input and dialog values shown on the HUD panel page.",
-                "#A0A0A0",
+                SOFT,
             ))
             .yes_no(
-                DialogButton::new("clear", UiText::color("Clear", "#FF5555")),
-                DialogButton::new("keep", UiText::color("Keep", "#55FF55")),
+                DialogButton::new("clear", UiText::color("Clear", RED)),
+                DialogButton::new("keep", UiText::color("Keep", GREEN)),
             )
             .after_action(AfterAction::Close)
     }
@@ -1033,11 +1625,11 @@ impl State {
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("gold");
                     let color = match color_name {
-                        "gold" => "#FFD166",
-                        "aqua" => "#55FFFF",
-                        "green" => "#55FF55",
-                        "red" => "#FF5555",
-                        _ => "#FFFFFF",
+                        "gold" => GOLD,
+                        "aqua" => AQUA,
+                        "green" => GREEN,
+                        "red" => RED,
+                        _ => WHITE,
                     };
                     let seconds = action
                         .inputs
@@ -1063,7 +1655,7 @@ impl State {
                         let toast = Toast::new(text)
                             .subtitle(UiText::color(
                                 &format!("dialog action · shown for {seconds}s"),
-                                "#A0A0A0",
+                                SOFT,
                             ))
                             .sound("minecraft:entity.player.levelup")
                             .timing(5, (seconds * 20) as i32, 10);
@@ -1077,7 +1669,7 @@ impl State {
                 }
                 "cancel" => {
                     if let Some(fx) = self.ui.fx {
-                        let toast = Toast::new(UiText::color("Announcement cancelled", "#A0A0A0"))
+                        let toast = Toast::new(UiText::color("Announcement cancelled", SOFT))
                             .style(ToastStyle::ActionBar)
                             .sound("minecraft:ui.button.click")
                             .timing(0, 30, 5);
@@ -1099,7 +1691,7 @@ impl State {
                         } else {
                             "Kept the demo state"
                         },
-                        "#FFFFFF",
+                        WHITE,
                     ))
                     .style(ToastStyle::ActionBar)
                     .sound("minecraft:ui.button.click")
@@ -1194,12 +1786,11 @@ impl State {
         };
         draw_canvas(demo, seconds, gem_image());
         let cursor = {
-            // The cursor sweeps along the free strip between the dynamic band and the icon.
-            let angle = demo.frame as f32 * 0.22;
-            let px = (64.0 + 50.0 * angle.sin()) as u32;
-            Cursor::at_pixel(px, 76)
-                .rotation(((demo.frame * 2) % 16) as u32)
-                .name(UiText::plain("gallery"))
+            // The cursor orbits the radar inside the dynamic band.
+            let angle = demo.frame as f32 * 0.16;
+            let px = (96.0 + 16.0 * angle.cos()).round().clamp(0.0, 127.0) as u32;
+            let py = (48.0 + 16.0 * angle.sin()).round().clamp(0.0, 127.0) as u32;
+            Cursor::at_pixel(px, py).rotation(((demo.frame * 2) % 16) as u32)
         };
         let _ = maps.cursors(OWNER, demo.map_id, std::slice::from_ref(&cursor));
         if let Err(e) = demo.canvas.flush(&maps, OWNER, demo.map_id) {
@@ -1208,71 +1799,165 @@ impl State {
     }
 }
 
-/// Paints the canvas: every frame redraws the static parts once and then only the dynamic band
-/// (so `present` sends a 120×52 dirty rectangle, not the whole 128×128 map).
+/// Paints the canvas: the frame, header and footer are static; every frame redraws the dynamic
+/// band (5, 21) 118×86 — gem icon box, radar, spectrum bars, stats text and the two progress
+/// bars — so `present` sends that dirty rectangle instead of the whole 128×128 map.
 fn draw_canvas(demo: &mut CanvasDemo, seconds: u64, gem: &Image) {
-    let bg = Color::hex(0x101820);
-    let band = Color::hex(0x1B2B44);
-    let gold = Color::hex(0xFFD166);
+    let c = &mut demo.canvas;
+    // Map pixels are quantised to the 61 base map colours × 4 shades, so the palette below uses
+    // RGB values that land on the intended map colours.
+    let gold = Color::rgb(250, 238, 77);
+    let aqua = Color::rgb(92, 219, 213);
+    let lime = Color::rgb(127, 204, 25);
+    let green = Color::rgb(0, 217, 58);
+    let orange = Color::rgb(216, 127, 51);
+    let red = Color::rgb(189, 48, 49);
+    let fire = Color::rgb(255, 0, 0);
+    let white = Color::rgb(255, 252, 245);
+    let soft = Color::rgb(199, 199, 199);
+    let dim = Color::rgb(141, 145, 159);
+    let navy = Color::rgb(27, 40, 94);
+    let blue = Color::rgb(36, 54, 126);
+    let blue_hi = Color::rgb(44, 66, 154);
+    let steel = Color::rgb(54, 81, 114);
+    let sky = Color::rgb(102, 153, 216);
+    let teal = Color::rgb(22, 126, 134);
+    let black = Color::rgb(25, 25, 25);
     if !demo.started {
-        demo.canvas.clear(bg);
-        demo.canvas.frame(0, 0, 128, 128, 2, gold);
-        demo.canvas.fill_rect(2, 2, 124, 16, Color::hex(0x243A5E));
-        demo.canvas
-            .text_centered(6, "SOULSHALE UI", Color::WHITE, 1);
-        // Static picture: the gem icon decoded from PNG and drawn scaled to 24×24.
-        demo.canvas.image(8, 82, 24, 24, gem);
-        demo.canvas.frame(7, 81, 26, 26, 1, gold);
-        demo.canvas.text(38, 86, "gem.png", Color::WHITE, 1);
-        demo.canvas
-            .text(38, 96, "Image::from_png", Color::hex(0xA0A0A0), 1);
-        demo.canvas
-            .text_centered(114, "dirty rect + cursor", Color::hex(0x808080), 1);
+        c.clear(black);
+        c.frame(0, 0, 128, 128, 2, gold);
+        c.frame(3, 3, 122, 122, 1, steel);
+        // Header: three blue bands, the title and the FPS tag.
+        c.fill_rect(5, 5, 118, 5, blue_hi);
+        c.fill_rect(5, 10, 118, 5, blue);
+        c.fill_rect(5, 15, 118, 4, navy);
+        c.text(8, 8, "SOULSHALE UI", gold, 1);
+        c.text(94, 8, "5 FPS", aqua, 1);
+        c.fill_rect(5, 19, 118, 1, gold);
+        // Footer line and labels.
+        c.fill_rect(5, 109, 118, 1, steel);
+        c.text(6, 113, "canvas demo", soft, 1);
+        c.text(93, 113, "128px", dim, 1);
         demo.started = true;
     }
-    // Dynamic band: (4, 22) 120×48 — erased and redrawn each frame.
-    demo.canvas.fill_rect(4, 22, 120, 48, band);
+
+    // Dynamic band: (5, 21) 118×86 — erased and redrawn each frame.
+    c.fill_rect(5, 21, 118, 86, navy);
     let frame = demo.frame;
-    let gas = 0.5 + 0.4 * (frame as f32 * 0.35).sin();
+
+    // Left: the gem PNG decoded once and drawn 2× at 20×20 inside a framed 28×28 box.
+    c.fill_rect(6, 24, 28, 28, black);
+    c.image(10, 28, 20, 20, gem);
+    c.frame(6, 24, 28, 28, 1, sky);
+    for (px, py) in [(6, 24), (33, 24), (6, 51), (33, 51)] {
+        c.pixel(px, py, gold);
+    }
+    c.text(6, 55, "gem.png", white, 1);
+    c.text(6, 63, "Image::", soft, 1);
+    c.text(6, 71, "from_png", soft, 1);
+
+    // Right: radar rings, crosshair, sweep and trail.
+    let (cx, cy, radius) = (96.0f32, 48.0f32, 20.0f32);
+    for y in 26..=70i32 {
+        for x in 74..=118i32 {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let d2 = dx * dx + dy * dy;
+            if d2 > (radius + 1.0) * (radius + 1.0) {
+                continue;
+            }
+            let d = d2.sqrt();
+            let color = if (d - radius).abs() < 0.6 {
+                Some(sky)
+            } else if (d - 13.0).abs() < 0.55 || (d - 6.5).abs() < 0.5 {
+                Some(steel)
+            } else if (dx.abs() < 0.5 || dy.abs() < 0.5) && d < radius {
+                Some(steel)
+            } else {
+                None
+            };
+            if let Some(col) = color {
+                c.pixel(x, y, col);
+            }
+        }
+    }
+    let sweep = frame as f32 * 0.42;
+    for step in 0..64 {
+        let t = step as f32 / 63.0;
+        let a = sweep - 0.6 * t;
+        let r = 3.0 + (radius - 3.0) * t;
+        let x = (cx + r * a.cos()).round() as i32;
+        let y = (cy + r * a.sin()).round() as i32;
+        c.pixel(x, y, mix(teal, aqua, (1.0 - t).powf(1.8)));
+    }
+    let (hot_x, hot_y) = (sweep.cos(), sweep.sin());
+    for r in 2..=20 {
+        let rf = r as f32;
+        let x = cx + rf * hot_x;
+        let y = cy + rf * hot_y;
+        let level = 0.35 + 0.65 * (rf / radius);
+        c.pixel(x.round() as i32, y.round() as i32, mix(aqua, white, level));
+        c.pixel(
+            (x + hot_y * 0.55).round() as i32,
+            (y - hot_x * 0.55).round() as i32,
+            mix(teal, aqua, level),
+        );
+    }
+    let blips = [
+        (0.70f32, 13.0f32, gold),
+        (2.50, 16.0, fire),
+        (4.20, 9.2, aqua),
+        (5.50, 17.0, green),
+    ];
+    for (i, (angle, r, color)) in blips.into_iter().enumerate() {
+        let x = (cx + r * angle.cos()).round() as i32;
+        let y = (cy + r * angle.sin()).round() as i32;
+        let bright = ((frame as i32) + i as i32 * 5) / 6 % 2 == 0;
+        c.pixel(x, y, color);
+        if bright {
+            c.pixel(x + 1, y, color);
+            c.pixel(x, y + 1, color);
+            c.pixel(x + 1, y + 1, color);
+        }
+    }
+
+    // Spectrum: 19 two-pixel bars dancing under the radar.
+    for i in 0..19i32 {
+        let wave = (frame as f32 * 0.55 + i as f32 * 0.62).sin() * 0.5 + 0.5;
+        let ripple = (frame as f32 * 0.17 + i as f32 * 0.29).sin();
+        let h = (2.0 + wave * 8.0 + ripple * 2.0).clamp(2.0, 13.0) as u32;
+        let color = if h >= 10 {
+            gold
+        } else if h >= 6 {
+            aqua
+        } else {
+            teal
+        };
+        let x = 65 + i * 3;
+        c.fill_rect(x, 83 - h as i32, 2, h, color);
+    }
+
+    // Bottom: stats text and the two progress bars.
+    let g = 0.50 + 0.40 * (frame as f32 * 0.35).sin();
     let hp = 0.55 + 0.35 * (frame as f32 * 0.22).cos();
-    demo.canvas.text(
-        8,
-        24,
-        &format!("T+{:03}s  frame {:03}", seconds % 1000, frame % 1000),
-        gold,
-        1,
-    );
-    demo.canvas.text(8, 35, "GAS", Color::WHITE, 1);
-    demo.canvas.progress(
-        34,
-        35,
-        86,
-        8,
-        gas,
-        Color::hex(0x2B3B55),
-        if gas > 0.78 { Color::RED } else { Color::GREEN },
-    );
-    demo.canvas.text(8, 47, "HP", Color::WHITE, 1);
-    demo.canvas.progress(
-        34,
-        47,
-        86,
-        8,
-        hp,
-        Color::hex(0x2B3B55),
-        Color::hex(0xFF5555),
-    );
-    demo.canvas.text(
-        8,
-        61,
-        &format!(
-            "GAS {:>3}%  HP {:>3}%",
-            (gas * 100.0) as u32,
-            (hp * 100.0) as u32
-        ),
-        Color::AQUA,
-        1,
-    );
+    let gas_color = if g > 0.78 {
+        red
+    } else if g > 0.68 {
+        orange
+    } else {
+        lime
+    };
+    c.text(6, 86, "GAS", soft, 1);
+    c.text(26, 86, &format!("{:>3}%", (g * 100.0) as u32), gas_color, 1);
+    c.text(54, 86, "HP", soft, 1);
+    c.text(72, 86, &format!("{:>3}%", (hp * 100.0) as u32), red, 1);
+    c.text(100, 86, &format!("T{:03}", seconds % 1000), dim, 1);
+    for (y, fill, color) in [(95, g, gas_color), (101, hp, red)] {
+        let w = 116u32;
+        c.fill_rect(6, y, w, 5, blue_hi);
+        let filled = ((fill.clamp(0.0, 1.0) * w as f32).round() as u32).min(w);
+        c.fill_rect(6, y, filled, 5, color);
+    }
     demo.frame = demo.frame.wrapping_add(1);
 }
 
@@ -1409,7 +2094,7 @@ pub(crate) fn gallery_command() -> Command<Plugin, Concurrent> {
                     return Ok(0);
                 };
                 let spec = InputSpec::new("input")
-                    .title(UiText::color("Gallery input: type a name", "#FFD166"))
+                    .title(UiText::color("Gallery input: type a name", GOLD))
                     .context("input-demo");
                 match menus.open_input(player, OWNER, &spec) {
                     Ok(session) => reply(
@@ -1504,7 +2189,7 @@ pub(crate) fn gallery_command() -> Command<Plugin, Concurrent> {
                 reply(
                     inv,
                     if on {
-                        "FX demo on: title, toast, sound, particles, action bar (3 s), sidebar and tab list"
+                        "FX demo on: title, sound, action bar (3 s), sidebar and tab list"
                     } else {
                         "FX demo off: action bar, sidebar and tab list cleared"
                     },
@@ -1526,17 +2211,19 @@ pub(crate) fn gallery_command() -> Command<Plugin, Concurrent> {
                     Ok(1)
                 })
                 .then(
-                    Command::<Plugin, Concurrent>::literal("stop").executes(|plugin, _ctx, inv| {
-                        let Some(state) = need_state(plugin, inv)? else {
-                            return Ok(0);
-                        };
-                        if state.canvas_stop() {
-                            reply(inv, "Canvas stopped and the map session was released")?;
-                        } else {
-                            reply(inv, "No canvas is running")?;
-                        }
-                        Ok(1)
-                    }),
+                    Command::<Plugin, Concurrent>::literal("stop").executes(
+                        |plugin, _ctx, inv| {
+                            let Some(state) = need_state(plugin, inv)? else {
+                                return Ok(0);
+                            };
+                            if state.canvas_stop() {
+                                reply(inv, "Canvas stopped and the map session was released")?;
+                            } else {
+                                reply(inv, "No canvas is running")?;
+                            }
+                            Ok(1)
+                        },
+                    ),
                 ),
         )
 }
@@ -1625,10 +2312,10 @@ impl ConcurrentPlugin for Plugin {
             ui.menu.is_some(),
             ui.map.is_some()
         );
-        // Register the icons and a pack file once.
+        // Register the icon font glyphs (10×10 icons, the wordmark and the HUD cards).
         if let Some(icons) = ui.icons {
-            for (name, png, height) in ICONS {
-                match icons.register(OWNER, ICON_FONT, name, png, height) {
+            for (name, png, height, ascent) in ICONS {
+                match icons.register_ascent(OWNER, ICON_FONT, name, png, height, ascent) {
                     Ok(icon) => {
                         soulshale_plugin::info!(
                             "gallery: icon {name}: U+{:04X} (changed: {})",
@@ -1644,12 +2331,39 @@ impl ConcurrentPlugin for Plugin {
                 }
             }
         }
+        // Put the 16×16 textures and their item model definitions into the shared pack.
         if let Some(pack) = ui.pack {
-            let files: [(&str, &[u8]); 1] = [(
-                "assets/soulshale-ui-gallery/readme.txt",
-                b"UI gallery: a file from the test consumer.\n",
-            )];
-            if let Err(e) = pack.put(OWNER, &files) {
+            let mut files: Vec<(String, Vec<u8>)> = Vec::with_capacity(1 + ITEM_FILES.len() * 3);
+            files.push((
+                format!("assets/{OWNER}/readme.txt"),
+                b"UI gallery: item models, textures and a readme from the demo consumer.\n"
+                    .to_vec(),
+            ));
+            for (name, png) in ITEM_FILES {
+                let model_def = format!(
+                    "{{\"model\":{{\"type\":\"minecraft:model\",\"model\":\"{OWNER}:item/{name}\"}}}}"
+                );
+                let model = format!(
+                    "{{\"parent\":\"minecraft:item/generated\",\"textures\":{{\"layer0\":\"{OWNER}:item/{name}\"}},\"display\":{{\"gui\":{{\"scale\":[1.125,1.125,1]}}}}}}"
+                );
+                files.push((
+                    format!("assets/{OWNER}/items/{name}.json"),
+                    model_def.into_bytes(),
+                ));
+                files.push((
+                    format!("assets/{OWNER}/models/item/{name}.json"),
+                    model.into_bytes(),
+                ));
+                files.push((
+                    format!("assets/{OWNER}/textures/item/{name}.png"),
+                    png.to_vec(),
+                ));
+            }
+            let refs: Vec<(&str, &[u8])> = files
+                .iter()
+                .map(|(path, data)| (path.as_str(), data.as_slice()))
+                .collect();
+            if let Err(e) = pack.put(OWNER, &refs) {
                 soulshale_plugin::warn!("gallery: pack put failed: {e}");
             }
         }

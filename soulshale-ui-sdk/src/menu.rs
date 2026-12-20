@@ -22,6 +22,8 @@ pub struct MenuSlot {
     pub name: Option<UiText>,
     pub lore: Vec<UiText>,
     pub glint: bool,
+    /// `minecraft:item_model` component: `<namespace>:<name>` of an item model in the pack.
+    pub item_model: Option<String>,
     pub button: Option<String>,
 }
 
@@ -34,6 +36,7 @@ impl MenuSlot {
             name: None,
             lore: Vec::new(),
             glint: false,
+            item_model: None,
             button: None,
         }
     }
@@ -58,6 +61,12 @@ impl MenuSlot {
         self
     }
 
+    /// Sets the `minecraft:item_model` component (an item model defined by the pack).
+    pub fn item_model(mut self, model: impl Into<String>) -> Self {
+        self.item_model = Some(model.into());
+        self
+    }
+
     pub fn button(mut self, id: impl Into<String>) -> Self {
         self.button = Some(id.into());
         self
@@ -71,6 +80,7 @@ impl MenuSlot {
             "name": self.name.as_ref().map(|t| t.value().clone()),
             "lore": self.lore.iter().map(|l| l.value().clone()).collect::<Vec<_>>(),
             "glint": self.glint,
+            "item_model": self.item_model,
             "button": self.button,
         })
     }
@@ -612,6 +622,7 @@ mod tests {
                     .name(UiText::plain("Diamond"))
                     .lore([UiText::plain("Costs 5 gold")])
                     .glint(true)
+                    .item_model("myplug:slot_bg")
                     .button("buy"),
             );
         let j = v(&spec.to_json());
@@ -623,6 +634,7 @@ mod tests {
         assert_eq!(j["slots"][0]["slot"], 13);
         assert_eq!(j["slots"][0]["item"], "minecraft:diamond");
         assert_eq!(j["slots"][0]["glint"], true);
+        assert_eq!(j["slots"][0]["item_model"], "myplug:slot_bg");
         assert_eq!(j["slots"][0]["button"], "buy");
         assert_eq!(j["slots"][0]["lore"][0], "Costs 5 gold");
         let input = InputSpec::new("rename").title("Rename").initial("Steve");

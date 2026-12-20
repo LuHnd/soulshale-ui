@@ -24,6 +24,7 @@ pub struct IconEntry {
     pub codepoint: u32,
     pub png: Arc<[u8]>,
     pub height: u32,
+    pub ascent: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -69,7 +70,7 @@ fn font_json(owner: &str, font: &str, icons: &[IconEntry]) -> String {
                 "type": "bitmap",
                 "file": format!("{owner}:ui/{font}/{}.png", icon.name),
                 "height": icon.height,
-                "ascent": icon.height - 1,
+                "ascent": icon.ascent,
                 "chars": [ch.to_string()],
             })
         })
@@ -101,7 +102,8 @@ pub fn validate_png(png: &[u8]) -> Result<(), u32> {
 
 impl Shared {
     /// Registers (or replaces) an icon. Returns `(code point, changed)`; `changed == false` means
-    /// the same PNG and height were already registered.
+    /// the same PNG, height and ascent were already registered. The ascent defaults to
+    /// `height - 1`.
     pub(crate) fn icons_register(
         &self,
         owner: &str,
@@ -110,11 +112,26 @@ impl Shared {
         png: &[u8],
         height: u32,
     ) -> Result<(u32, bool), u32> {
+        self.icons_register_ascent(owner, font, name, png, height, height - 1)
+    }
+
+    /// Registers (or replaces) an icon with an explicit `ascent` (0..=64): the GUI pixels from
+    /// the baseline up to the glyph top. The default is `height - 1`; a smaller ascent lets a
+    /// tall glyph start at the top of its line and hang down across the following rows.
+    pub(crate) fn icons_register_ascent(
+        &self,
+        owner: &str,
+        font: &str,
+        name: &str,
+        png: &[u8],
+        height: u32,
+        ascent: u32,
+    ) -> Result<(u32, bool), u32> {
         check_owner(owner)?;
         if !valid_rel_name(font, 32) || !valid_rel_name(name, 64) {
             return Err(code::BAD_PATH);
         }
-        if !(1..=64).contains(&height) {
+        if !(1..=64).contains(&height) || ascent > 64 {
             return Err(code::BAD_SPEC);
         }
         if png.len() > 64 * 1024 {
@@ -132,7 +149,8 @@ impl Shared {
         let codepoint = match next.icons.iter().position(|i| i.name == name) {
             Some(idx) => {
                 let old = &next.icons[idx];
-                if old.height == height && old.png.as_ref() == png.as_ref() {
+                if old.height == height && old.ascent == ascent && old.png.as_ref() == png.as_ref()
+                {
                     return Ok((old.codepoint, false));
                 }
                 let cp = old.codepoint;
@@ -141,6 +159,7 @@ impl Shared {
                     codepoint: cp,
                     png: Arc::clone(&png),
                     height,
+                    ascent,
                 };
                 cp
             }
@@ -155,6 +174,7 @@ impl Shared {
                     codepoint: cp,
                     png: Arc::clone(&png),
                     height,
+                    ascent,
                 });
                 cp
             }
@@ -373,6 +393,43 @@ mod tests {
         );
         // The font entry is gone, so its paths are no longer reserved.
         assert!(!sh.icons_reserves("myplug", "font/icons.json"));
+    }
+
+    #[test]
+    fn explicit_ascent_is_written_and_compared() {
+        let sh = shared();
+        let png = png_rgba(16, 8, [10, 20, 30, 255]);
+        let (cp, changed) = sh
+            .icons_register_ascent("myplug", "icons", "card", &png, 8, 1)
+            .unwrap();
+        assert!(changed);
+        let font = |sh: &Shared| -> Value {
+            let files = sh.files.read().unwrap_or_else(|e| e.into_inner());
+            serde_json::from_slice(files.map.get("assets/myplug/font/icons.json").unwrap()).unwrap()
+        };
+        assert_eq!(font(&sh)["providers"][0]["ascent"], 1);
+        assert_eq!(font(&sh)["providers"][0]["height"], 8);
+        // Same PNG, height and ascent: unchanged.
+        let (cp2, changed) = sh
+            .icons_register_ascent("myplug", "icons", "card", &png, 8, 1)
+            .unwrap();
+        assert_eq!((cp2, changed), (cp, false));
+        // Another ascent replaces the provider and keeps the code point.
+        let (cp3, changed) = sh
+            .icons_register_ascent("myplug", "icons", "card", &png, 8, 3)
+            .unwrap();
+        assert_eq!((cp3, changed), (cp, true));
+        assert_eq!(font(&sh)["providers"][0]["ascent"], 3);
+        // The plain register uses `height - 1` as the ascent.
+        let (_, changed) = sh
+            .icons_register("myplug", "icons", "card", &png, 8)
+            .unwrap();
+        assert!(changed);
+        assert_eq!(font(&sh)["providers"][0]["ascent"], 7);
+        assert_eq!(
+            sh.icons_register_ascent("myplug", "icons", "card", &png, 8, 65),
+            Err(code::BAD_SPEC)
+        );
     }
 
     #[test]

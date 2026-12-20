@@ -5,7 +5,7 @@ resolver = "3"
 [package]
 name = "soulshale-ui"
 description = "Server UI core for Soulshale plugins: resource pack bus, HUD, icons, FX, menus/dialogs, map canvases."
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 license = "Apache-2.0"
 publish = false

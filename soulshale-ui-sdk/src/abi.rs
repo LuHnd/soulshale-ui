@@ -1,7 +1,7 @@
-//! The C ABI tables of the Soulshale UI core (`soulshale-ui` 0.6.0).
+//! The C ABI tables of the Soulshale UI core (`soulshale-ui` 0.7.0).
 //!
-//! The table layouts are version 1; `soulshale-ui-hud` is provided as service version 2
-//! (same table, widget specs add `trim`).
+//! `soulshale-ui-hud` is provided as service version 2 (same table, widget specs add `trim`),
+//! and `soulshale-ui-icons` as version 2 (the version 1 table prefix plus `register_ascent`).
 //!
 //! The layouts match `../src/abi.rs`; the layout tests at the bottom pin them.
 
@@ -11,6 +11,8 @@ use std::ffi::c_void;
 
 /// The `soulshale-ui-hud` service version that understands `trim` in widget specs.
 pub const HUD_TRIM_VERSION: u32 = 2;
+/// The `soulshale-ui-icons` service version that appends `register_ascent` to the table.
+pub const ICONS_ASCENT_VERSION: u32 = 2;
 
 /// Status codes returned by the UI core services.
 pub mod code {
@@ -162,6 +164,20 @@ pub struct UiIcons {
         name_len: usize,
     ) -> u32,
     pub clear: unsafe extern "C" fn(owner: *const u8, owner_len: usize) -> u32,
+    #[allow(clippy::too_many_arguments)]
+    pub register_ascent: unsafe extern "C" fn(
+        owner: *const u8,
+        owner_len: usize,
+        font: *const u8,
+        font_len: usize,
+        name: *const u8,
+        name_len: usize,
+        png: *const u8,
+        png_len: usize,
+        height: u32,
+        ascent: u32,
+        out_char: *mut u32,
+    ) -> u32,
 }
 
 pub type FxSet = unsafe extern "C" fn(
@@ -280,7 +296,7 @@ mod layout_tests {
         assert_eq!(size_of::<Measure>(), 12);
         assert_eq!(size_of::<UiPack>(), 4 * p);
         assert_eq!(size_of::<UiHud>(), 8 * p);
-        assert_eq!(size_of::<UiIcons>(), 3 * p);
+        assert_eq!(size_of::<UiIcons>(), 4 * p);
         assert_eq!(size_of::<UiFx>(), 8 * p);
         assert_eq!(size_of::<UiMenu>(), 4 * p);
         assert_eq!(size_of::<UiMap>(), 6 * p);

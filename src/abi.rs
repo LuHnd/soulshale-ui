@@ -192,12 +192,13 @@ pub struct UiHud {
 }
 
 // ---------------------------------------------------------------------------------------------
-// `soulshale-ui-icons`, version 1.
+// `soulshale-ui-icons`, version 2 (the version 1 prefix is unchanged; version 2 appends
+// `register_ascent`).
 
 #[repr(C)]
 pub struct UiIcons {
     /// Register a PNG as an icon of the font `<owner>:<font>`; writes the code point to `out_char`
-    /// (when not null). `height` is 1..=64 GUI pixels.
+    /// (when not null). `height` is 1..=64 GUI pixels, the ascent defaults to `height - 1`.
     #[allow(clippy::too_many_arguments)]
     pub register: unsafe extern "C" fn(
         owner: *const u8,
@@ -222,6 +223,22 @@ pub struct UiIcons {
     ) -> u32,
     /// Remove every icon and font file of the owner.
     pub clear: unsafe extern "C" fn(owner: *const u8, owner_len: usize) -> u32,
+    /// Register a PNG with an explicit `ascent` (0..=64 GUI pixels from the baseline up to the
+    /// glyph top).
+    #[allow(clippy::too_many_arguments)]
+    pub register_ascent: unsafe extern "C" fn(
+        owner: *const u8,
+        owner_len: usize,
+        font: *const u8,
+        font_len: usize,
+        name: *const u8,
+        name_len: usize,
+        png: *const u8,
+        png_len: usize,
+        height: u32,
+        ascent: u32,
+        out_char: *mut u32,
+    ) -> u32,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -387,6 +404,6 @@ mod layout_tests {
         assert_eq!(offset_of!(PackFile, data_len), 3 * p);
         assert_eq!(size_of::<UiPack>(), 4 * p);
         assert_eq!(size_of::<UiHud>(), 8 * p);
-        assert_eq!(size_of::<UiIcons>(), 3 * p);
+        assert_eq!(size_of::<UiIcons>(), 4 * p);
     }
 }

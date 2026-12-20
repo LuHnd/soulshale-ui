@@ -265,7 +265,7 @@ impl ConcurrentPlugin for Plugin {
             ),
             (
                 "soulshale-ui-icons",
-                soulshale_plugin::provide_service("soulshale-ui-icons", 1, &ICONS_TABLE),
+                soulshale_plugin::provide_service("soulshale-ui-icons", 2, &ICONS_TABLE),
             ),
             (
                 "soulshale-ui-fx",
@@ -676,10 +676,10 @@ static HUD_TABLE: UiHud = UiHud {
 };
 
 // ---------------------------------------------------------------------------------------------
-// `soulshale-ui-icons` v1
+// `soulshale-ui-icons` v2 (v1 prefix + `register_ascent`)
 
 #[allow(clippy::too_many_arguments)]
-unsafe extern "C" fn icons_register_abi(
+unsafe fn icons_register_common(
     owner: *const u8,
     owner_len: usize,
     font: *const u8,
@@ -689,6 +689,7 @@ unsafe extern "C" fn icons_register_abi(
     png: *const u8,
     png_len: usize,
     height: u32,
+    ascent: Option<u32>,
     out_char: *mut u32,
 ) -> u32 {
     if out_char.is_null() {
@@ -705,16 +706,75 @@ unsafe extern "C" fn icons_register_abi(
     let (Ok(owner), Ok(font), Ok(name), Ok(png)) = (owner, font, name, png) else {
         return code::INVALID;
     };
-    with_code(|s| match s.icons_register(owner, font, name, png, height) {
-        Ok((cp, changed)) => {
-            // SAFETY: checked non-null above.
-            unsafe {
-                *out_char = cp;
+    with_code(|s| {
+        let result = match ascent {
+            Some(ascent) => s.icons_register_ascent(owner, font, name, png, height, ascent),
+            None => s.icons_register(owner, font, name, png, height),
+        };
+        match result {
+            Ok((cp, changed)) => {
+                // SAFETY: checked non-null above.
+                unsafe {
+                    *out_char = cp;
+                }
+                if changed { code::OK } else { code::UNCHANGED }
             }
-            if changed { code::OK } else { code::UNCHANGED }
+            Err(c) => c,
         }
-        Err(c) => c,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn icons_register_abi(
+    owner: *const u8,
+    owner_len: usize,
+    font: *const u8,
+    font_len: usize,
+    name: *const u8,
+    name_len: usize,
+    png: *const u8,
+    png_len: usize,
+    height: u32,
+    out_char: *mut u32,
+) -> u32 {
+    // SAFETY: the pointers are passed through unchanged from the caller.
+    unsafe {
+        icons_register_common(
+            owner, owner_len, font, font_len, name, name_len, png, png_len, height, None, out_char,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+unsafe extern "C" fn icons_register_ascent_abi(
+    owner: *const u8,
+    owner_len: usize,
+    font: *const u8,
+    font_len: usize,
+    name: *const u8,
+    name_len: usize,
+    png: *const u8,
+    png_len: usize,
+    height: u32,
+    ascent: u32,
+    out_char: *mut u32,
+) -> u32 {
+    // SAFETY: the pointers are passed through unchanged from the caller.
+    unsafe {
+        icons_register_common(
+            owner,
+            owner_len,
+            font,
+            font_len,
+            name,
+            name_len,
+            png,
+            png_len,
+            height,
+            Some(ascent),
+            out_char,
+        )
+    }
 }
 
 unsafe extern "C" fn icons_remove_abi(
@@ -757,6 +817,7 @@ static ICONS_TABLE: UiIcons = UiIcons {
     register: icons_register_abi,
     remove: icons_remove_abi,
     clear: icons_clear_abi,
+    register_ascent: icons_register_ascent_abi,
 };
 
 /// The enabled shared state, for the player-owner tasks.

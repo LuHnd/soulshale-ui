@@ -1,6 +1,6 @@
 id = "soulshale-ui"
 name = "UI"
-version = "0.6.0"
+version = "0.7.0"
 api = "1.0"
 library = "soulshale_ui"
 threading = "concurrent"
